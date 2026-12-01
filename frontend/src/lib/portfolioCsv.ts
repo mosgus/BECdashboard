@@ -1,5 +1,5 @@
 import { isSharesBased, WEIGHT_EPSILON } from './portfolio'
-import type { EntryMode, Portfolio } from './portfolio'
+import type { CarriedBasis, EntryMode, Portfolio } from './portfolio'
 
 export interface SeedRow {
   ticker: string
@@ -12,6 +12,8 @@ export interface DraftSeed {
   mode: EntryMode
   cash: string
   rows: SeedRow[]
+  /** Cost basis and realized gain the file carried, kept beside the draft rows (contract 0212). */
+  carried?: CarriedBasis
 }
 
 export interface DroppedRow {
@@ -46,6 +48,7 @@ interface ParsedPosition {
   shares: string
   weight: string
   weightPct: number | null
+  costBasis?: number
   line: number
 }
 
@@ -158,6 +161,19 @@ export function parsePortfolioCsv(text: string, universeTickers: ReadonlySet<str
   const canonical = sourceLines[0] === LEGACY_MARKER
   let leadingCommentLines = 0
   while (sourceLines[leadingCommentLines]?.trimStart().startsWith('#')) leadingCommentLines += 1
+  let realizedGain: number | undefined
+  let realizedGainIncomplete = false
+  for (let index = 0; index < leadingCommentLines; index += 1) {
+    const comment = sourceLines[index].trimStart()
+    if (comment.startsWith('# realized_gain:')) {
+      const raw = comment.slice('# realized_gain:'.length).trim()
+      const value = Number(raw)
+      if (raw === '' || !Number.isFinite(value)) return failure('realized_gain must be a number', index + 1)
+      realizedGain = value
+    } else if (comment.startsWith('# realized_gain_incomplete:')) {
+      if (comment.slice('# realized_gain_incomplete:'.length).trim() === 'true') realizedGainIncomplete = true
+    }
+  }
   const parsed = parseCsv(sourceLines.slice(leadingCommentLines).join('\n'))
   if (parsed.error !== null) return failure(parsed.error, parsed.line === null ? null : parsed.line + leadingCommentLines)
   for (const row of parsed.rows) row.line += leadingCommentLines
@@ -169,6 +185,7 @@ export function parsePortfolioCsv(text: string, universeTickers: ReadonlySet<str
   let tickerIndex: number | null = null
   let weightIndex: number | null = null
   let sharesIndex: number | null = null
+  let costBasisIndex: number | null = null
   let targetWeights = false
   let headerRowIndex = -1
   for (let index = 0; index < parsed.rows.length; index += 1) {
@@ -183,6 +200,7 @@ export function parsePortfolioCsv(text: string, universeTickers: ReadonlySet<str
       targetWeights = targetWeightIndex !== null
       weightIndex = targetWeightIndex ?? headerIndex(row, ['weight_pct', 'weight'])
       sharesIndex = targetSharesIndex ?? headerIndex(row, ['shares', 'quantity', 'qty'])
+      costBasisIndex = headerIndex(row, ['cost_basis'])
       headerRowIndex = index
       break
     }
@@ -261,13 +279,21 @@ export function parsePortfolioCsv(text: string, universeTickers: ReadonlySet<str
       continue
     }
 
+    let costBasis: number | undefined
+    const costBasisRaw = cell(row, costBasisIndex)
+    if (costBasisRaw.trim() !== '') {
+      const parsedBasis = finitePositive(costBasisRaw)
+      if (parsedBasis === null) return failure(`Cost basis for ${ticker} must be a number greater than zero, or blank`, row.line)
+      costBasis = parsedBasis
+    }
+
     if (weightIndex !== null && weight.trim() !== '') {
       weightPct = finitePositive(weight)
       if (weightPct === null) return failure(`Weight for ${ticker} must be a finite number greater than zero`, row.line)
     }
 
     if (weightPct !== null) positionWeightTotal += weightPct
-    positions.push({ ticker, shares, weight, weightPct, line: row.line })
+    positions.push({ ticker, shares, weight, weightPct, ...(costBasis === undefined ? {} : { costBasis }), line: row.line })
   }
 
   const fileTotal = positionWeightTotal + (statedCash?.value ?? 0)
@@ -288,13 +314,20 @@ export function parsePortfolioCsv(text: string, universeTickers: ReadonlySet<str
     dropped.push({ ticker: position.ticker, weightPct: position.weightPct })
     return false
   })
+  const basisByTicker = Object.fromEntries(surviving.flatMap((position) => position.costBasis === undefined ? [] : [[position.ticker, position.costBasis]]))
+  const carried: CarriedBasis = {
+    ...(Object.keys(basisByTicker).length === 0 ? {} : { costBasis: basisByTicker }),
+    ...(realizedGain === undefined ? {} : { realizedGain }),
+    ...(realizedGainIncomplete ? { realizedGainIncomplete: true as const } : {}),
+  }
+  const carriedSeed = Object.keys(carried).length === 0 ? {} : { carried }
   if (positions.length === 0) {
     if (mode === 'shares') {
-      return { ok: true, seed: { name, mode: 'shares', cash: cashDollars ?? '', rows: [] }, dropped: [] }
+      return { ok: true, seed: { name, mode: 'shares', cash: cashDollars ?? '', rows: [], ...carriedSeed }, dropped: [] }
     }
     return {
       ok: true,
-      seed: { name, mode: 'weight', cash: targetWeights ? '0' : statedCash?.raw ?? '', rows: [] },
+      seed: { name, mode: 'weight', cash: targetWeights ? '0' : statedCash?.raw ?? '', rows: [], ...carriedSeed },
       dropped: [],
       ...(zeroTargets.length > 0 ? { zeroTargets } : {}),
     }
@@ -305,7 +338,7 @@ export function parsePortfolioCsv(text: string, universeTickers: ReadonlySet<str
     const equalWeight = String(100 / surviving.length)
     return {
       ok: true,
-      seed: { name, mode: 'weight', cash: '0', rows: surviving.map((position) => ({ ticker: position.ticker, shares: '', weight: equalWeight })) },
+      seed: { name, mode: 'weight', cash: '0', rows: surviving.map((position) => ({ ticker: position.ticker, shares: '', weight: equalWeight })), ...carriedSeed },
       dropped,
     }
   }
@@ -313,7 +346,7 @@ export function parsePortfolioCsv(text: string, universeTickers: ReadonlySet<str
   if (mode === 'shares') {
     return {
       ok: true,
-      seed: { name, mode, cash: cashDollars ?? '', rows: surviving.map((position) => ({ ticker: position.ticker, shares: position.shares, weight: '' })) },
+      seed: { name, mode, cash: cashDollars ?? '', rows: surviving.map((position) => ({ ticker: position.ticker, shares: position.shares, weight: '' })), ...carriedSeed },
       dropped,
     }
   }
@@ -338,7 +371,7 @@ export function parsePortfolioCsv(text: string, universeTickers: ReadonlySet<str
   }
   return {
     ok: true,
-    seed: { name, mode, cash, rows },
+    seed: { name, mode, cash, rows, ...carriedSeed },
     dropped,
     ...(adjustment === undefined ? {} : { adjustment }),
     ...(zeroTargets.length === 0 ? {} : { zeroTargets }),
@@ -347,9 +380,14 @@ export function parsePortfolioCsv(text: string, universeTickers: ReadonlySet<str
 
 export function serializePortfolioCsv(portfolio: Portfolio): string {
   if (isSharesBased(portfolio)) {
-    const rows = portfolio.positions.map((position) => [position.ticker, String(position.shares)])
-    rows.push(['CASH', String(portfolio.cashDollars)])
-    return ['ticker,shares', ...rows.map((row) => row.map(quote).join(','))].join('\n') + '\n'
+    const withBasis = portfolio.positions.some((position) => position.costBasis !== undefined)
+    const rows = portfolio.positions.map((position) => [position.ticker, String(position.shares), ...(withBasis ? [position.costBasis === undefined ? '' : String(position.costBasis)] : [])])
+    rows.push(['CASH', String(portfolio.cashDollars), ...(withBasis ? [''] : [])])
+    const comments = [
+      ...(portfolio.realizedGain === undefined ? [] : [`# realized_gain: ${String(portfolio.realizedGain)}`]),
+      ...(portfolio.realizedGainIncomplete === true ? ['# realized_gain_incomplete: true'] : []),
+    ]
+    return [...comments, withBasis ? 'ticker,shares,cost_basis' : 'ticker,shares', ...rows.map((row) => row.map(quote).join(','))].join('\n') + '\n'
   }
   const rows = portfolio.positions.map((position) => [position.ticker, String(position.weight), position.shares === undefined ? '' : String(position.shares)])
   rows.push(['CASH', String(portfolio.cashWeight), ''])

@@ -1482,6 +1482,17 @@ and it does not block a log: an entered basis becomes the log's opening lot.
 - **Gains use the last close, not the live price**, which is the same rule as Weight % ("live for display, close for
   computation"). This keeps unrealized and realized on one price, since sales happen at the last close.
 - **Until the CSV contract, Export CSV drops the basis.** Re-importing a portfolio loses it.
+- **Presets carry the basis too (Gunnar, 2026-11-30).** The BEC preset is how Blue Eagle's actual book is tracked,
+  so its basis is real data. Gunnar knows presets are public and accepts that the basis becomes public with
+  them; this extends 0129's share-count decision. No preset-specific stripping is needed: presets are canonical CSV
+  (contract 0070), so the CSV contract delivers this automatically. **That contract must therefore round-trip the
+  realized fields as well, not just `costBasis`.** If it doesn't, each time the BEC preset is re-saved from the live
+  portfolio, its realized-gain history is silently reset to zero. A portfolio created from the BEC preset inherits
+  Blue Eagle's basis and realized gain, which is correct for someone tracking that book. Gunnar Preset stays
+  weights-only, so it has no basis.
+  **The presets API is not CSV-agnostic.** `PresetIn.validate_csv` required the *first* line to be the
+  `ticker,` header, so the realized-gain comment lines made the BEC preset fail with 422 (found in the 0212 audit).
+  Contract 0213 changes the check to the first line that does not start with `#`.
 - **Order:** 0209 covers the data model and trade rules (lib only). Next comes the UI: enter the basis, show gains on Holdings, and show
   realized gain in the Sell dialog. CSV import and export comes last, and waits on a real brokerage export from Gunnar so that the
   column names aren't guessed.

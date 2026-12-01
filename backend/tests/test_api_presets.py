@@ -117,6 +117,8 @@ def test_delete_unknown_preset_returns_404(db_mode, client):
         _payload(name="   "),
         _payload(name="x" * 81),
         _payload(csv="symbol,weight\nAAPL,100\n"),
+        _payload(csv="# realized_gain: 5\n"),
+        _payload(csv="# note\nsymbol,weight\nAAPL,100\n"),
         _payload(csv="ticker,shares\n" + "x" * (20_001 - len("ticker,shares\n"))),
     ],
 )
@@ -129,6 +131,16 @@ def test_create_preset_accepts_a_whitespace_tolerant_header(db_mode, client):
 
     assert response.status_code == 201
     assert response.json()["csv"] == "Ticker , shares\nAAPL,1\nCASH,0\n"
+
+
+def test_create_preset_accepts_leading_comment_lines(db_mode, client):
+    response = client.post(
+        "/presets",
+        json=_payload(csv="# realized_gain: -12.5\n# realized_gain_incomplete: true\nticker,shares,cost_basis\nAAPL,1,50\nCASH,0,"),
+    )
+
+    assert response.status_code == 201
+    assert response.json()["csv"] == "# realized_gain: -12.5\n# realized_gain_incomplete: true\nticker,shares,cost_basis\nAAPL,1,50\nCASH,0,\n"
 
 
 def test_get_presets_returns_503_without_a_database(client, monkeypatch):

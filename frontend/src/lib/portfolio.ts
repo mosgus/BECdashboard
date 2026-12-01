@@ -709,6 +709,13 @@ export function creationCashDollars(
 
 /** The Portfolio a valid draft produces, or null when the draft cannot be created. Shared by
  *  New Portfolio's Create and the preset editor's Save so both serialise identically. */
+/** Cost-basis data that rides beside a composer draft, keyed by ticker (contract 0212). */
+export interface CarriedBasis {
+  costBasis?: Record<string, number>
+  realizedGain?: number
+  realizedGainIncomplete?: true
+}
+
 export function buildDraftPortfolio(
   name: string,
   mode: EntryMode,
@@ -716,6 +723,7 @@ export function buildDraftPortfolio(
   byTicker: Map<string, UniverseEntry>,
   id: string,
   updatedAt: string,
+  carried?: CarriedBasis,
 ): Portfolio | null {
   if (!summary.canCreate || summary.cashWeight === null) return null
 
@@ -728,7 +736,15 @@ export function buildDraftPortfolio(
     )
   const portfolio: Portfolio = { id, name: name.trim(), cashWeight: summary.cashWeight, positions, updatedAt }
   const cashDollars = creationCashDollars(mode, summary.cashDollars, portfolio, byTicker)
-  return cashDollars === undefined ? portfolio : { ...portfolio, cashDollars }
+  const built = cashDollars === undefined ? portfolio : { ...portfolio, cashDollars }
+  if (carried === undefined || !isSharesBased(built)) return built
+  const basis = carried.costBasis ?? {}
+  return {
+    ...built,
+    positions: built.positions.map((position) => Object.hasOwn(basis, position.ticker) ? { ...position, costBasis: basis[position.ticker] } : position),
+    ...(carried.realizedGain === undefined ? {} : { realizedGain: carried.realizedGain }),
+    ...(carried.realizedGainIncomplete === undefined ? {} : { realizedGainIncomplete: carried.realizedGainIncomplete }),
+  }
 }
 
 /** The mode-dependent part of a composer draft: what a mode switch rewrites. */

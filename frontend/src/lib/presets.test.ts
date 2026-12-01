@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Preset, UniverseEntry } from '../api/client'
-import { buildDraftPortfolio, summariseDraft } from './portfolio'
+import { buildDraftPortfolio, isSharesBased, summariseDraft } from './portfolio'
 import { parsePortfolioCsv, serializePortfolioCsv } from './portfolioCsv'
 
 const FIXTURES: Preset[] = [
@@ -140,5 +140,49 @@ describe('seeded preset CSV shapes', () => {
       expect(Number(row.shares)).toBe(Number(original.seed.rows[index].shares))
     })
     expect(Math.abs(Number(roundTripped.seed.cash) - 292406.58)).toBeLessThan(1e-6)
+  })
+})
+
+describe('cost basis round trip (contract 0212)', () => {
+  const BASIS_CSV = '# realized_gain: 250.75\nticker,shares,cost_basis\nXLK,184,201.5\nXLP,559,\nGLD,113,180.25\nCASH,292406.58,\n'
+  const BASIS_TICKERS = new Set(['XLK', 'XLP', 'GLD'])
+  const byTicker = pricedByTickerFor(BASIS_TICKERS)
+
+  function build(csv: string, withCarried: boolean) {
+    const original = parsePortfolioCsv(csv, BASIS_TICKERS)
+    if (!original.ok) throw new Error(original.error)
+    const summary = summariseDraft(
+      { name: 'x', mode: original.seed.mode, cash: original.seed.cash, rows: original.seed.rows.map((row) => ({ ...row, id: row.ticker })) },
+      byTicker,
+    )
+    const portfolio = buildDraftPortfolio('x', original.seed.mode, summary, byTicker, 'x', '2026-11-30T00:00:00Z', withCarried ? original.seed.carried : undefined)
+    if (portfolio === null) throw new Error('build returned null')
+    return { original, portfolio }
+  }
+
+  it('10. keeps the basis and realized gain through a preset re-save', () => {
+    const { portfolio } = build(BASIS_CSV, true)
+    const find = (ticker: string) => portfolio.positions.find((position) => position.ticker === ticker)!
+    expect(isSharesBased(portfolio)).toBe(true)
+    expect(find('XLK').costBasis).toBe(201.5)
+    expect(find('GLD').costBasis).toBe(180.25)
+    expect('costBasis' in find('XLP')).toBe(false)
+    expect(portfolio.realizedGain).toBe(250.75)
+    expect('realizedGainIncomplete' in portfolio).toBe(false)
+    expect(serializePortfolioCsv(portfolio)).toBe(BASIS_CSV)
+  })
+
+  it('11. without the carried argument nothing is attached', () => {
+    const { portfolio } = build(BASIS_CSV, false)
+    expect(portfolio.positions.some((position) => 'costBasis' in position)).toBe(false)
+    expect('realizedGain' in portfolio).toBe(false)
+  })
+
+  it('12. a weight-mode build drops the carried basis', () => {
+    const { original, portfolio } = build('ticker,weight_pct,cost_basis\nXLK,60,201.5\nCASH,40\n', true)
+    expect(original.seed.carried).toEqual({ costBasis: { XLK: 201.5 } })
+    expect(isSharesBased(portfolio)).toBe(false)
+    expect(portfolio.positions.some((position) => 'costBasis' in position)).toBe(false)
+    expect('realizedGain' in portfolio).toBe(false)
   })
 })

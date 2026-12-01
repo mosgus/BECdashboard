@@ -333,3 +333,68 @@ describe('optimization-result CSV imports', () => {
     expect(parsePortfolioCsv('ticker,target_pct\nAAPL,abc\nMSFT,100\n', universe)).toEqual({ ok: false, line: 2, error: 'Target weight for AAPL must be a number' })
   })
 })
+
+describe('cost basis in canonical CSV (contract 0212)', () => {
+  const WITH_BASIS: Portfolio = {
+    id: 'b', name: 'Basis', updatedAt: '2026-11-30T00:00:00Z',
+    cashDollars: 1000, cashWeight: 25,
+    positions: [
+      { ticker: 'AAPL', shares: 10, weight: 25, costBasis: 50.25 },
+      { ticker: 'MSFT', shares: 20, weight: 25 },
+      { ticker: 'GOOG', shares: 5, weight: 25, costBasis: 40 },
+    ],
+    realizedGain: -12.5,
+    realizedGainIncomplete: true,
+  }
+  const FULL = '# realized_gain: -12.5\n# realized_gain_incomplete: true\nticker,shares,cost_basis\nAAPL,10,50.25\nMSFT,20,\nGOOG,5,40\nCASH,1000,\n'
+  const { realizedGain: _gain, realizedGainIncomplete: _incomplete, ...noRealized } = WITH_BASIS
+
+  it('1. writes the realized lines and the cost_basis column', () => {
+    expect(serializePortfolioCsv(WITH_BASIS)).toBe(FULL)
+  })
+
+  it('2. omits the realized lines when the portfolio has none', () => {
+    expect(serializePortfolioCsv(noRealized)).toBe('ticker,shares,cost_basis\nAAPL,10,50.25\nMSFT,20,\nGOOG,5,40\nCASH,1000,\n')
+  })
+
+  it('3. serializes a portfolio with no basis exactly as before', () => {
+    const plain: Portfolio = { ...noRealized, positions: noRealized.positions.map(({ costBasis: _basis, ...position }) => position) }
+    expect(serializePortfolioCsv(plain)).toBe('ticker,shares\nAAPL,10\nMSFT,20\nGOOG,5\nCASH,1000\n')
+  })
+
+  it('4. reads the basis and realized lines back', () => {
+    const result = successful(FULL)
+    expect(result.seed.mode).toBe('shares')
+    expect(result.seed.cash).toBe('1000')
+    expect(result.seed.carried).toEqual({ costBasis: { AAPL: 50.25, GOOG: 40 }, realizedGain: -12.5, realizedGainIncomplete: true })
+  })
+
+  it('5. a file with no usable basis has no carried key', () => {
+    expect('carried' in successful('ticker,shares,cost_basis\nAAPL,10,\nCASH,5,\n').seed).toBe(false)
+    expect('carried' in successful('ticker,shares\nAAPL,10\nCASH,5\n').seed).toBe(false)
+  })
+
+  it('6. rejects a basis that is not a positive number', () => {
+    for (const bad of ['abc', '0']) {
+      expect(parsePortfolioCsv(`ticker,shares,cost_basis\nAAPL,10,${bad}\nCASH,5,\n`, universe)).toEqual({
+        ok: false, error: 'Cost basis for AAPL must be a number greater than zero, or blank', line: 2,
+      })
+    }
+  })
+
+  it('7. ignores the CASH row cost_basis cell', () => {
+    successful('ticker,shares,cost_basis\nAAPL,10,50\nCASH,5,junk\n')
+  })
+
+  it('8. rejects a realized_gain that is not a number', () => {
+    expect(parsePortfolioCsv('# realized_gain: abc\nticker,shares\nAAPL,10\nCASH,5\n', universe)).toEqual({
+      ok: false, error: 'realized_gain must be a number', line: 1,
+    })
+  })
+
+  it('9. carries the basis of surviving tickers only', () => {
+    const result = successful('ticker,shares,cost_basis\nAAPL,10,50\nZZZ,4,30\nCASH,5,\n')
+    expect(result.seed.carried).toEqual({ costBasis: { AAPL: 50 } })
+    expect(result.dropped.map((row) => row.ticker)).toEqual(['ZZZ'])
+  })
+})

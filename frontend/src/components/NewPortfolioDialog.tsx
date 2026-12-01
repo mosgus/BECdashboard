@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom'
 import { ApiError, getPresets, type Preset, type PresetInput, type UniverseEntry } from '../api/client'
 import { formatPercent } from '../lib/format'
 import { buildDraftPortfolio, summariseDraft, switchEntryMode } from '../lib/portfolio'
-import type { DraftRow, EntryMode, ModeSwitch, Portfolio } from '../lib/portfolio'
+import type { CarriedBasis, DraftRow, EntryMode, ModeSwitch, Portfolio } from '../lib/portfolio'
 import { parsePortfolioCsv, portfolioNameFromFilename as nameFromFilename, serializePortfolioCsv } from '../lib/portfolioCsv'
 import type { DraftSeed, DroppedRow, TargetAdjustment } from '../lib/portfolioCsv'
 import { isHoldableType } from '../lib/tickerType'
@@ -44,6 +44,7 @@ export function NewPortfolioDialog({ universe, onCancel, onCreate, presetEdit }:
   const [droppedRows, setDroppedRows] = useState<DroppedRow[]>(() => initialLoad?.ok ? initialLoad.dropped : [])
   const [adjustment, setAdjustment] = useState<TargetAdjustment | null>(() => initialLoad?.ok ? initialLoad.adjustment ?? null : null)
   const [zeroTargets, setZeroTargets] = useState<string[]>(() => initialLoad?.ok ? initialLoad.zeroTargets ?? [] : [])
+  const [carried, setCarried] = useState<CarriedBasis | undefined>(() => initialLoad?.ok ? initialLoad.seed.carried : undefined)
   const [presets, setPresets] = useState<Preset[]>([])
   const [busy, setBusy] = useState(false)
   const [actionError, setActionError] = useState<string | null>(null)
@@ -85,6 +86,7 @@ export function NewPortfolioDialog({ universe, onCancel, onCreate, presetEdit }:
     setMode(seed.mode)
     setCashText(seed.cash)
     setRows(seed.rows.map((row) => ({ ...row, id: crypto.randomUUID() })))
+    setCarried(seed.carried)
   }
 
   async function handleImport(event: ChangeEvent<HTMLInputElement>): Promise<void> {
@@ -102,7 +104,7 @@ export function NewPortfolioDialog({ universe, onCancel, onCreate, presetEdit }:
         setImportError(`${result.error}${result.line === null ? '' : ` (line ${result.line})`}`)
         return
       }
-      applySeed({ ...result.seed, name: result.seed.name || nameFromFilename(file.name) })
+      applySeed({ ...result.seed, name: presetEdit?.initial ? name : (result.seed.name || nameFromFilename(file.name)) })
       setDroppedRows(result.dropped)
       setAdjustment(result.adjustment ?? null)
       setZeroTargets(result.zeroTargets ?? [])
@@ -171,13 +173,13 @@ export function NewPortfolioDialog({ universe, onCancel, onCreate, presetEdit }:
   }
 
   function handleCreate(): void {
-    const portfolio = buildDraftPortfolio(name, mode, summary, byTicker, crypto.randomUUID(), new Date().toISOString())
+    const portfolio = buildDraftPortfolio(name, mode, summary, byTicker, crypto.randomUUID(), new Date().toISOString(), carried)
     if (portfolio !== null) onCreate?.(portfolio)
   }
 
   async function handleSave(): Promise<void> {
     if (presetEdit === undefined) return
-    const portfolio = buildDraftPortfolio(name, mode, summary, byTicker, presetEdit.initial?.id ?? 'new', new Date().toISOString())
+    const portfolio = buildDraftPortfolio(name, mode, summary, byTicker, presetEdit.initial?.id ?? 'new', new Date().toISOString(), carried)
     if (portfolio === null) return
     setBusy(true)
     setActionError(null)
@@ -205,6 +207,18 @@ export function NewPortfolioDialog({ universe, onCancel, onCreate, presetEdit }:
     }
   }
 
+  const carriedCount = Object.keys(carried?.costBasis ?? {}).length
+  const carriedRealized = carried?.realizedGain !== undefined || carried?.realizedGainIncomplete === true
+
+  const importControl = (
+    <Tooltip label="Fill this form from a CSV — you still review and create the portfolio yourself">
+      <label className="text-sm font-medium px-3 py-1.5 rounded-[var(--radius-btn)] border border-brand-border text-[var(--color-muted)] hover:bg-brand-border hover:text-foreground cursor-pointer">
+        Import CSV
+        <input type="file" accept=".csv,text/csv" onChange={handleImport} className="sr-only" />
+      </label>
+    </Tooltip>
+  )
+
   return (
     <>
       {/* This dialog holds a form; a drag-select that ends outside it would otherwise discard the form. */}
@@ -222,12 +236,7 @@ export function NewPortfolioDialog({ universe, onCancel, onCreate, presetEdit }:
           <div className="flex flex-col gap-4">
             {pristine ? (
               <div className="flex flex-wrap items-center gap-2">
-                <Tooltip label="Fill this form from a CSV — you still review and create the portfolio yourself">
-                  <label className="text-sm font-medium px-3 py-1.5 rounded-[var(--radius-btn)] border border-brand-border text-[var(--color-muted)] hover:bg-brand-border hover:text-foreground cursor-pointer">
-                    Import CSV
-                    <input type="file" accept=".csv,text/csv" onChange={handleImport} className="sr-only" />
-                  </label>
-                </Tooltip>
+                {importControl}
                 {presets.length > 0 && (
                   <Tooltip label="Fill this form from a saved allocation — you still review and create the portfolio yourself">
                     <select
@@ -246,9 +255,17 @@ export function NewPortfolioDialog({ universe, onCancel, onCreate, presetEdit }:
               </div>
             ) : presetEdit === undefined ? (
               <p className="text-xs text-[var(--color-muted)]">Reopen this dialog to import a CSV.</p>
-            ) : null}
+            ) : (
+              <div className="flex flex-wrap items-center gap-2">{importControl}</div>
+            )}
 
             {importError !== null && <p className="text-xs text-brand-negative">{importError}</p>}
+
+            {carried !== undefined && (
+              <p className="text-xs text-[var(--color-muted)]">
+                {`Average costs for ${carriedCount} ${carriedCount === 1 ? 'holding' : 'holdings'}${carriedRealized ? ' and the realized gain' : ''} come with this file. They are kept if the portfolio is shares-based.`}
+              </p>
+            )}
 
             {droppedRows.length > 0 && (
               <div className="text-xs text-[var(--color-muted)]">

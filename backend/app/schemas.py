@@ -40,7 +40,7 @@ class PresetIn(BaseModel):
         if len(value) > 20_000:
             raise ValueError("csv must be at most 20000 characters")
 
-        first_line = value.split("\n", 1)[0]
+        first_line = next((line for line in value.split("\n") if not line.lstrip().startswith("#")), "")
         normalized_header = "".join(first_line.lower().split())
         if not normalized_header.startswith("ticker,"):
             raise ValueError("csv must begin with a ticker header")
