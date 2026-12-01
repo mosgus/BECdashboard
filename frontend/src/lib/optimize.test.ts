@@ -7,8 +7,10 @@ import {
   applyBlockedText,
   applyConfirmLines,
   applyPlan,
+  boundsNote,
   buildOptimizeRequest,
   canOptimize,
+  cashAffectsBounds,
   cashAfterDeploy,
   cashSplit,
   curveRows,
@@ -734,5 +736,68 @@ describe('applyPlan cost basis (contract 0209)', () => {
     if (!known.ok) throw new Error(known.reason)
     expect('realizedGain' in known.portfolio).toBe(false)
     known.portfolio.positions.forEach((position) => expect(position.costBasis).toBe(100))
+  })
+})
+
+describe('whole-portfolio bounds and two-decimal weights (contract 0214)', () => {
+  const BOUNDED = { ...DEFAULT_SETTINGS, minWeightPct: 5, maxWeightPct: 20 }
+
+  it('1. translates Min/Max weight into invested-money limits', () => {
+    const request = buildOptimizeRequest(PORTFOLIO, BOUNDED, undefined, 44.8)
+    expect(request.min_weight).toBeCloseTo(5 / 55.2, 12)
+    expect(request.max_weight).toBeCloseTo(20 / 55.2, 12)
+  })
+
+  it('2. sends the limits as typed with no cash, or with the argument omitted', () => {
+    const none = buildOptimizeRequest(PORTFOLIO, BOUNDED, undefined, 0)
+    expect(none.min_weight).toBe(0.05)
+    expect(none.max_weight).toBe(0.2)
+    const omitted = buildOptimizeRequest(PORTFOLIO, BOUNDED)
+    expect(omitted.min_weight).toBe(0.05)
+    expect(omitted.max_weight).toBe(0.2)
+  })
+
+  it('3. caps the translated max at 1', () => {
+    expect(buildOptimizeRequest(PORTFOLIO, { ...DEFAULT_SETTINGS, maxWeightPct: 60 }, undefined, 44.8).max_weight).toBe(1)
+  })
+
+  it('4. keeps min_weight at 0 when shorting is allowed', () => {
+    expect(buildOptimizeRequest(PORTFOLIO, { ...DEFAULT_SETTINGS, allowShort: true, minWeightPct: 5 }, undefined, 44.8).min_weight).toBe(0)
+  })
+
+  it('5. cashAffectsBounds', () => {
+    expect(cashAffectsBounds(DEFAULT_SETTINGS)).toBe(false)
+    expect(cashAffectsBounds({ ...DEFAULT_SETTINGS, minWeightPct: 5 })).toBe(true)
+    expect(cashAffectsBounds({ ...DEFAULT_SETTINGS, maxWeightPct: 90 })).toBe(true)
+    expect(cashAffectsBounds({ ...DEFAULT_SETTINGS, allowShort: true, minWeightPct: 5, maxWeightPct: 100 })).toBe(false)
+  })
+
+  it('6. boundsNote', () => {
+    expect(boundsNote(BOUNDED, 44.8)).toBe(
+      'Min and Max weight are shares of the whole portfolio. With 44.8% in cash, the optimizer applies them to the invested money as 9.1% min and 36.2% max.',
+    )
+    expect(boundsNote({ ...BOUNDED, maxWeightPct: 100 }, 44.8)).toMatch(/ as 9\.1% min\.$/)
+    expect(boundsNote(DEFAULT_SETTINGS, 44.8)).toBeNull()
+    expect(boundsNote({ ...DEFAULT_SETTINGS, minWeightPct: 5 }, 0)).toBeNull()
+  })
+
+  it('7. formatWeight with two decimals', () => {
+    expect(formatWeight(0.027409, 2)).toBe('2.74%')
+    expect(formatWeight(0.027409)).toBe('2.7%')
+    expect(formatWeight(0, 2)).toBe('0.00%')
+  })
+
+  it('8. formatChangePp with two decimals', () => {
+    expect(formatChangePp(0.00041, 2)).toBe('+0.04 pp')
+    expect(formatChangePp(-0.094, 2)).toBe('-9.40 pp')
+    expect(formatChangePp(0.00004, 2)).toBe('0.00 pp')
+    expect(formatChangePp(-0.00004, 2)).toBe('0.00 pp')
+    expect(formatChangePp(0.00041)).toBe('0.0 pp')
+  })
+
+  it('9. pinnedBannerLines converts the held weight to a whole-portfolio share', () => {
+    const pinned = [{ ticker: 'NEW', first_bar: '2026-01-02', weight: 0.1, exceeds_max: false }]
+    expect(pinnedBannerLines(pinned, 10, 55.2)[0]).toContain('held at its current 5.5%')
+    expect(pinnedBannerLines(pinned, 10)[0]).toContain('held at its current 10.0%')
   })
 })

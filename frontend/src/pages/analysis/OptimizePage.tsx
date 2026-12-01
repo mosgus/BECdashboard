@@ -18,7 +18,9 @@ import {
   cashSplit,
   OPTIMIZE_MODES,
   REBALANCE_OPTIONS,
+  boundsNote,
   buildOptimizeRequest,
+  cashAffectsBounds,
   canOptimize,
   curveRows,
   frontierChartData,
@@ -58,7 +60,7 @@ type RunState =
   | { status: 'idle' }
   | { status: 'running' }
   | { status: 'error'; message: string }
-  | { status: 'ready'; response: OptimizeResponse; settings: OptimizeSettings; basis: TradeBasis; applied: boolean }
+  | { status: 'ready'; response: OptimizeResponse; settings: OptimizeSettings; basis: TradeBasis; applied: boolean; cashDeployPct: number; cashAfter: number }
 
 type PricesState = { status: 'loading' } | { status: 'ready'; lastClose: Map<string, number | null> }
 
@@ -118,10 +120,12 @@ export function OptimizePage(): JSX.Element | null {
     setApplyError(null)
     setRun({ status: 'running' })
     const requestSettings = settings
+    const runCashDeployPct = cashDeployPct
+    const runCashAfter = cashAfter
     const basis = tradeBasis(current, prices.lastClose)
-    void optimizePortfolio(buildOptimizeRequest(current, requestSettings, basis))
+    void optimizePortfolio(buildOptimizeRequest(current, requestSettings, basis, runCashAfter))
       .then((response) => {
-        if (mountedRef.current) setRun({ status: 'ready', response, settings: requestSettings, basis, applied: false })
+        if (mountedRef.current) setRun({ status: 'ready', response, settings: requestSettings, basis, applied: false, cashDeployPct: runCashDeployPct, cashAfter: runCashAfter })
       })
       .catch((error: unknown) => {
         if (mountedRef.current) {
@@ -228,6 +232,9 @@ export function OptimizePage(): JSX.Element | null {
                 onChange={(event) => setSettings({ ...settings, minWeightPct: Number(event.target.value) })}
                 className="w-full accent-[var(--color-primary)]"
               />
+              {boundsNote(settings, cashAfter) !== null && (
+                <p className="mt-1 text-xs text-[var(--color-muted)]">{boundsNote(settings, cashAfter)}</p>
+              )}
             </div>
 
             {settings.mode === 'target_volatility' && (
@@ -318,6 +325,9 @@ export function OptimizePage(): JSX.Element | null {
         </div>
 
         {run.status === 'error' && <p className="mt-3 text-sm text-brand-negative">{run.message}</p>}
+        {run.status === 'error' && boundsNote(settings, cashAfter) !== null && (
+          <p className="mt-1 text-xs text-[var(--color-muted)]">{boundsNote(settings, cashAfter)}</p>
+        )}
         <div className="flex justify-end mt-4">
           <Tooltip label="Open a short description of each optimization mode">
             <button
@@ -348,6 +358,8 @@ export function OptimizePage(): JSX.Element | null {
           cashDeployPct={cashDeployPct}
           onCashDeployChange={setCashDeployPct}
           cashAfter={cashAfter}
+          runCashDeployPct={run.cashDeployPct}
+          runCashAfter={run.cashAfter}
           onOpenApply={() => setApplyOpen(true)}
         />
       )}
@@ -413,6 +425,8 @@ function OptimizeResults({
   cashDeployPct,
   onCashDeployChange,
   cashAfter,
+  runCashDeployPct,
+  runCashAfter,
   onOpenApply,
 }: {
   response: OptimizeResponse
@@ -426,8 +440,11 @@ function OptimizeResults({
   cashDeployPct: number
   onCashDeployChange: (cashDeployPct: number) => void
   cashAfter: number
+  runCashDeployPct: number
+  runCashAfter: number
   onOpenApply: () => void
 }): JSX.Element {
+  const cashStale = runCashDeployPct !== cashDeployPct && cashAffectsBounds(settings)
   const rows = portfolioShareRows(weightRows(response), portfolio.cashWeight, cashAfter)
   const split =
     basis.kind === 'dollar'
@@ -453,6 +470,12 @@ function OptimizeResults({
           </p>
         )}
 
+        {cashStale && (
+          <p className="text-sm text-[var(--color-muted)]">
+            Cash to deploy has changed since this run, and Min/Max weight depend on it. Run it again before applying.
+          </p>
+        )}
+
         {!response.feasible && (
           <div className="bg-brand-negative/10 text-brand-negative rounded-[var(--radius-btn)] p-3 text-sm">
             The optimizer did not converge, so the results below use your current weights.
@@ -462,7 +485,7 @@ function OptimizeResults({
         {response.pinned.length > 0 && (
           <div className="bg-brand-accent/10 rounded-[var(--radius-btn)] p-3">
             <p className="text-sm font-semibold">Held at current weight: not enough price history</p>
-            {pinnedBannerLines(response.pinned, settings.maxWeightPct).map((line) => (
+            {pinnedBannerLines(response.pinned, settings.maxWeightPct, 100 - runCashAfter).map((line) => (
               <p key={line} className="text-sm mt-1">
                 {line}
               </p>
@@ -506,14 +529,16 @@ function OptimizeResults({
               label={
                 applied
                   ? 'Already applied. Run again to optimize the new weights.'
-                  : !plan.ok
-                    ? applyBlockedText(plan.reason)
-                    : "Save the Optimized weights to this portfolio's Holdings"
+                  : cashStale
+                    ? 'Run again first: Cash to deploy changed, which changes how Min/Max weight apply.'
+                    : !plan.ok
+                      ? applyBlockedText(plan.reason)
+                      : "Save the Optimized weights to this portfolio's Holdings"
               }
             >
               <button
                 type="button"
-                disabled={applied || !plan.ok}
+                disabled={applied || cashStale || !plan.ok}
                 onClick={onOpenApply}
                 className="text-sm font-semibold px-4 py-2 rounded-[var(--radius-btn)] bg-btn-action text-btn-action-text hover:opacity-90 disabled:opacity-50"
               >
@@ -525,7 +550,7 @@ function OptimizeResults({
         {portfolio.cashWeight > 0 && (
           <Tooltip
             block
-            label="Move this share of the portfolio's cash into the holdings, keeping the Optimized proportions. Updates the table, Export CSV and Apply to portfolio. No re-run needed."
+            label={`Move this share of the portfolio's cash into the holdings, keeping the Optimized proportions. Updates the table, Export CSV and Apply to portfolio. ${cashAffectsBounds(liveSettings) ? 'Min/Max weight depend on cash, so a change needs a re-run.' : 'No re-run needed.'}`}
           >
             <div className="mb-3">
               <label className="mb-1 block text-xs font-medium text-[var(--color-muted)]">
@@ -562,15 +587,15 @@ function OptimizeResults({
                 </thead>
                 <tbody>
                   {rows.map((row) => {
-                    const changeText = formatChangePp(row.change)
+                    const changeText = formatChangePp(row.change, 2)
                     return (
                       <tr key={row.ticker}>
                         <TickerCell row={row} />
                         <td className={`${TD} text-right tabular-nums whitespace-nowrap`}>
-                          {formatWeight(row.current)}
+                          {formatWeight(row.current, 2)}
                         </td>
                         <td className={`${TD} text-right tabular-nums whitespace-nowrap`}>
-                          {formatWeight(row.target)}
+                          {formatWeight(row.target, 2)}
                         </td>
                         <td className={`${TD} text-right tabular-nums whitespace-nowrap ${changeColor(changeText)}`}>
                           {changeText}
@@ -602,7 +627,7 @@ function OptimizeResults({
                 </thead>
                 <tbody>
                   {dollarRows.map((row) => {
-                    const changeText = formatChangePp(row.change)
+                    const changeText = formatChangePp(row.change, 2)
                     const tradeSharesText = formatSignedShares(row.tradeShares)
                     const tradeMoneyText = formatSignedMoney(row.tradeValue)
                     return (
@@ -616,7 +641,7 @@ function OptimizeResults({
                           {formatMoney(row.currentValue)}
                         </td>
                         <td className={`${TD} text-right tabular-nums whitespace-nowrap`}>
-                          {formatWeight(row.current)}
+                          {formatWeight(row.current, 2)}
                         </td>
                         <td className={`${TD} text-right tabular-nums whitespace-nowrap`}>
                           {formatShares(row.targetShares)}
@@ -625,7 +650,7 @@ function OptimizeResults({
                           {formatMoney(row.targetValue)}
                         </td>
                         <td className={`${TD} text-right tabular-nums whitespace-nowrap`}>
-                          {formatWeight(row.target)}
+                          {formatWeight(row.target, 2)}
                         </td>
                         <td
                           className={`${TD} text-right tabular-nums whitespace-nowrap ${changeColor(tradeSharesText)}`}
@@ -740,12 +765,12 @@ function OptimizeResults({
 }
 
 function WeightCashRow({ cashWeight, cashAfter }: { cashWeight: number; cashAfter: number }): JSX.Element {
-  const changeText = formatChangePp((cashAfter - cashWeight) / 100)
+  const changeText = formatChangePp((cashAfter - cashWeight) / 100, 2)
   return (
     <tr>
       <td className={`${TD} font-mono text-xs font-semibold whitespace-nowrap`}>Cash</td>
-      <td className={`${TD} text-right tabular-nums whitespace-nowrap`}>{formatWeight(cashWeight / 100)}</td>
-      <td className={`${TD} text-right tabular-nums whitespace-nowrap`}>{formatWeight(cashAfter / 100)}</td>
+      <td className={`${TD} text-right tabular-nums whitespace-nowrap`}>{formatWeight(cashWeight / 100, 2)}</td>
+      <td className={`${TD} text-right tabular-nums whitespace-nowrap`}>{formatWeight(cashAfter / 100, 2)}</td>
       <td className={`${TD} text-right tabular-nums whitespace-nowrap ${changeColor(changeText)}`}>{changeText}</td>
     </tr>
   )
@@ -763,17 +788,17 @@ function DollarCashRow({
   afterDollars: number
 }): JSX.Element {
   const tradeMoneyText = formatSignedMoney(afterDollars - beforeDollars)
-  const changeText = formatChangePp((cashAfter - cashWeight) / 100)
+  const changeText = formatChangePp((cashAfter - cashWeight) / 100, 2)
   return (
     <tr>
       <td className={`${TD} font-mono text-xs font-semibold whitespace-nowrap`}>Cash</td>
       <td className={`${TD} text-right tabular-nums whitespace-nowrap`}>—</td>
       <td className={`${TD} text-right tabular-nums whitespace-nowrap`}>—</td>
       <td className={`${TD} text-right tabular-nums whitespace-nowrap`}>{formatMoney(beforeDollars)}</td>
-      <td className={`${TD} text-right tabular-nums whitespace-nowrap`}>{formatWeight(cashWeight / 100)}</td>
+      <td className={`${TD} text-right tabular-nums whitespace-nowrap`}>{formatWeight(cashWeight / 100, 2)}</td>
       <td className={`${TD} text-right tabular-nums whitespace-nowrap`}>—</td>
       <td className={`${TD} text-right tabular-nums whitespace-nowrap`}>{formatMoney(afterDollars)}</td>
-      <td className={`${TD} text-right tabular-nums whitespace-nowrap`}>{formatWeight(cashAfter / 100)}</td>
+      <td className={`${TD} text-right tabular-nums whitespace-nowrap`}>{formatWeight(cashAfter / 100, 2)}</td>
       <td className={`${TD} text-right tabular-nums whitespace-nowrap`}>—</td>
       <td className={`${TD} text-right tabular-nums whitespace-nowrap ${changeColor(tradeMoneyText)}`}>
         {tradeMoneyText}

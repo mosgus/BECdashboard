@@ -669,7 +669,7 @@ function WeightsTable({ response }: { response: CapmResponse }): JSX.Element {
         </thead>
         <tbody>
           {capmRows(response).map((row) => {
-            const change = formatChangePp(row.change)
+            const change = formatChangePp(row.change, 2)
             return (
               <tr key={row.ticker}>
                 <td className={`${TD} font-mono text-xs font-semibold whitespace-nowrap`}>
@@ -686,8 +686,8 @@ function WeightsTable({ response }: { response: CapmResponse }): JSX.Element {
                 <td className={NUMERIC_TD}>{formatView(row.view)}</td>
                 <td className={NUMERIC_TD}>{formatReturn(row.expectedReturn)}</td>
                 <td className={NUMERIC_TD}>{formatReturn(row.vol)}</td>
-                <td className={NUMERIC_TD}>{formatWeight(row.current)}</td>
-                <td className={NUMERIC_TD}>{formatWeight(row.target)}</td>
+                <td className={NUMERIC_TD}>{formatWeight(row.current, 2)}</td>
+                <td className={NUMERIC_TD}>{formatWeight(row.target, 2)}</td>
                 <td className={`${NUMERIC_TD} ${color(change)}`}>{change}</td>
               </tr>
             )
@@ -746,10 +746,10 @@ function TradesCard({
                 <td className={NUMERIC_TD}>{formatPrice(row.price)}</td>
                 <td className={NUMERIC_TD}>{formatShares(row.currentShares)}</td>
                 <td className={NUMERIC_TD}>{formatMoney(row.currentValue)}</td>
-                <td className={NUMERIC_TD}>{formatWeight(row.current)}</td>
+                <td className={NUMERIC_TD}>{formatWeight(row.current, 2)}</td>
                 <td className={NUMERIC_TD}>{formatShares(row.targetShares)}</td>
                 <td className={NUMERIC_TD}>{formatMoney(row.targetValue)}</td>
-                <td className={NUMERIC_TD}>{formatWeight(row.target)}</td>
+                <td className={NUMERIC_TD}>{formatWeight(row.target, 2)}</td>
                 <td className={`${NUMERIC_TD} ${color(formatSignedShares(row.tradeShares))}`}>
                   {formatSignedShares(row.tradeShares)}
                 </td>

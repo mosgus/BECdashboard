@@ -1438,6 +1438,17 @@ Weight-based portfolios keep the dilute-to-make-room form.
   - **Trades (Add, Sell, Cash edits on `/portfolios`) are computation, not display.** They write the shares and cash dollars that every analysis tab reads. If they priced live, Apply would again trade at a different price than Sell does.
   - **Cost, accepted:** on Holdings, intraday, Price × Shares ≠ Weight %. The Weight and Price tooltips say which price each one uses.
 
+**Historical Optimize: Min/Max weight are whole-portfolio shares (Gunnar, 2026-12-01; contract 0214).** The backend
+applies `min_weight`/`max_weight` to the invested sleeve, but the trade table shows whole-portfolio weights, cash included.
+So with 44.8% cash a 5% min displayed as 2.8%: SETM was exactly 5.000% of the $378,749 invested. The frontend now
+translates each bound as setting ÷ (100 − cash after deploy), capping max at 100%. The backend is unchanged.
+Consequences:
+- the cash-deploy slider, which is applied after the run, makes a run stale whenever a bound is active, and Apply is blocked until a re-run;
+- some settings become infeasible at high cash, and the backend's error quotes the translated numbers, so a note explains them.
+Rejected alternative: relabel as "of invested". It was smaller, but the table's main column would still contradict the slider.
+Research Compare and CAPM keep invested-sleeve bounds; CAPM's table is sleeve-based, so it already agrees.
+The same contract shows Optimize and CAPM table weights to two decimals, because one decimal hid a +0.04 pp trade as `2.7% → 2.8%, 0.0 pp`.
+
 **Cost basis: average cost per share, kept current by every trade (Gunnar, 2026-11-30; contracts 0209 onward).**
 Before this, a portfolio had no history. Risk & Perf's Performance runs *today's* weights back over a window,
 which shows how the current holdings would have done, not how the portfolio did. It is also flattered by

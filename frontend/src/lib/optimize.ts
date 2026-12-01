@@ -262,7 +262,26 @@ export function tradeBasis(portfolio: Portfolio, lastCloseByTicker: ReadonlyMap<
   return { kind: 'dollar', investedValue, prices, shares }
 }
 
-export function buildOptimizeRequest(portfolio: Portfolio, settings: OptimizeSettings, basis?: TradeBasis): OptimizeRequest {
+/** True when a Min or Max weight is in force, so the cash level changes what the optimizer receives. */
+export function cashAffectsBounds(settings: OptimizeSettings): boolean {
+  return (!settings.allowShort && settings.minWeightPct > 0) || settings.maxWeightPct < 100
+}
+
+/** A sentence explaining the translation, or null when there is nothing to explain. */
+export function boundsNote(settings: OptimizeSettings, cashAfterPct: number): string | null {
+  if (!cashAffectsBounds(settings) || !(cashAfterPct > 0)) return null
+  const equity = 100 - cashAfterPct
+  const parts: string[] = []
+  if (!settings.allowShort && settings.minWeightPct > 0) parts.push(`${(settings.minWeightPct / equity * 100).toFixed(1)}% min`)
+  if (settings.maxWeightPct < 100) parts.push(`${Math.min(100, settings.maxWeightPct / equity * 100).toFixed(1)}% max`)
+  return `Min and Max weight are shares of the whole portfolio. With ${cashAfterPct.toFixed(1)}% in cash, the optimizer applies them to the invested money as ${parts.join(' and ')}.`
+}
+
+/** `cashAfterPct` turns Min/Max weight from whole-portfolio shares into invested-money limits (contract 0214).
+ *  Omitted, the limits are sent as typed. */
+export function buildOptimizeRequest(portfolio: Portfolio, settings: OptimizeSettings, basis?: TradeBasis, cashAfterPct?: number): OptimizeRequest {
+  const equity = cashAfterPct === undefined ? 100 : 100 - cashAfterPct
+  const translate = cashAfterPct !== undefined && equity > 0
   return {
     tickers: portfolio.positions.map((position) => position.ticker),
     weights: basis?.kind === 'dollar'
@@ -270,8 +289,8 @@ export function buildOptimizeRequest(portfolio: Portfolio, settings: OptimizeSet
       : portfolio.positions.map((position) => position.weight),
     mode: settings.mode,
     lookback_days: settings.lookbackDays,
-    max_weight: settings.maxWeightPct / 100,
-    min_weight: settings.allowShort ? 0 : settings.minWeightPct / 100,
+    max_weight: translate ? Math.min(1, settings.maxWeightPct / equity) : settings.maxWeightPct / 100,
+    min_weight: settings.allowShort ? 0 : translate ? settings.minWeightPct / equity : settings.minWeightPct / 100,
     vol_target: settings.volTargetPct / 100,
     allow_short: settings.allowShort,
     max_short: settings.maxShortPct / 100,
@@ -292,16 +311,16 @@ export function sameSettings(a: OptimizeSettings, b: OptimizeSettings): boolean 
   )
 }
 
-export function formatWeight(fraction: number): string {
-  const r = Math.round(fraction * 1000) / 10
-  if (r === 0) return '0.0%'
-  return `${r.toFixed(1)}%`
+export function formatWeight(fraction: number, decimals: 1 | 2 = 1): string {
+  const r = decimals === 2 ? Math.round(fraction * 10000) / 100 : Math.round(fraction * 1000) / 10
+  if (r === 0) return decimals === 2 ? '0.00%' : '0.0%'
+  return `${r.toFixed(decimals)}%`
 }
 
-export function formatChangePp(fraction: number): string {
-  const r = Math.round(fraction * 1000) / 10
-  if (r === 0) return '0.0 pp'
-  return `${r > 0 ? '+' : '-'}${Math.abs(r).toFixed(1)} pp`
+export function formatChangePp(fraction: number, decimals: 1 | 2 = 1): string {
+  const r = decimals === 2 ? Math.round(fraction * 10000) / 100 : Math.round(fraction * 1000) / 10
+  if (r === 0) return decimals === 2 ? '0.00 pp' : '0.0 pp'
+  return `${r > 0 ? '+' : '-'}${Math.abs(r).toFixed(decimals)} pp`
 }
 
 export function weightRows(response: WeightSource): WeightRow[] {
@@ -435,9 +454,9 @@ export function metricItems(metrics: OptimizeMetrics | null, rf: number, rfSourc
   return items
 }
 
-export function pinnedBannerLines(pinned: PinnedHolding[], maxWeightPct: number): string[] {
+export function pinnedBannerLines(pinned: PinnedHolding[], maxWeightPct: number, equityPct: number = 100): string[] {
   return pinned.map((holding) => {
-    let line = `${holding.ticker}: prices start ${holding.first_bar}, so it is held at its current ${formatWeight(holding.weight)} and not optimized.`
+    let line = `${holding.ticker}: prices start ${holding.first_bar}, so it is held at its current ${formatWeight(holding.weight * equityPct / 100)} and not optimized.`
     if (holding.exceeds_max) line += ` That is above the ${maxWeightPct}% max weight.`
     return line
   })
