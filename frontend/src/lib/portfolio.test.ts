@@ -9,7 +9,10 @@ import {
   creationCashDollars,
   impliedPortfolioValue,
   isValidCurrentPortfolio,
+  holdingGain,
   migrateLegacyPortfolio,
+  parseCostBasis,
+  portfolioGains,
   positionPrice,
   remarkPortfolio,
   removePositionSelling,
@@ -22,6 +25,7 @@ import {
   valuePortfolio,
   weightFromShares,
   withCashDollars,
+  withCostBasis,
 } from './portfolio'
 import type { DraftRow, DraftSummary, ModeSwitch, Portfolio } from './portfolio'
 
@@ -1094,5 +1098,90 @@ describe('cost basis (contract 0209)', () => {
     expect(basisAfterBuy(10, undefined, 5, 40)).toBeUndefined()
     expect(saleGain(5, undefined, 60)).toBeNull()
     expect(saleGain(5, 50, 60)).toBe(50)
+  })
+})
+
+describe('cost basis UI helpers (contract 0211)', () => {
+  const GAINS: Portfolio = {
+    id: 'gains', name: 'Gains', updatedAt: '2026-11-30T00:00:00Z',
+    cashDollars: 100, cashWeight: 10,
+    positions: [
+      { ticker: 'AAA', shares: 10, weight: 30, costBasis: 50 },
+      { ticker: 'BBB', shares: 20, weight: 30 },
+      { ticker: 'CCC', shares: 5, weight: 30, costBasis: 50 },
+    ],
+    realizedGain: 12.5,
+    realizedGainIncomplete: true,
+  }
+  const GAIN_PRICES = new Map([['AAA', entry(60)], ['BBB', entry(25)], ['CCC', entry(40)]])
+  const find = (p: Portfolio, ticker: string) => p.positions.find((position) => position.ticker === ticker)!
+
+  it('1. parseCostBasis', () => {
+    expect(parseCostBasis('')).toEqual({ ok: true, value: null })
+    expect(parseCostBasis('  ')).toEqual({ ok: true, value: null })
+    expect(parseCostBasis('50')).toEqual({ ok: true, value: 50 })
+    expect(parseCostBasis(' 12.5 ')).toEqual({ ok: true, value: 12.5 })
+    for (const raw of ['0', '-1', 'abc', 'NaN', 'Infinity']) expect(parseCostBasis(raw)).toEqual({ ok: false })
+  })
+
+  it('2. withCostBasis sets one basis and touches nothing else', () => {
+    const next = withCostBasis(GAINS, 'BBB', 30)!
+    expect(find(next, 'BBB').costBasis).toBe(30)
+    GAINS.positions.forEach((position, index) => {
+      expect(next.positions[index].weight).toBe(position.weight)
+      expect(next.positions[index].shares).toBe(position.shares)
+    })
+    expect(next.cashDollars).toBe(GAINS.cashDollars)
+    expect(next.cashWeight).toBe(GAINS.cashWeight)
+    expect(next.realizedGain).toBe(12.5)
+  })
+
+  it('3. withCostBasis(null) removes the key', () => {
+    expect('costBasis' in find(withCostBasis(GAINS, 'AAA', null)!, 'AAA')).toBe(false)
+  })
+
+  it('4. withCostBasis rejects bad input', () => {
+    const { cashDollars: _cash, ...weightBased } = GAINS
+    expect(withCostBasis(GAINS, 'ZZZ', 30)).toBeNull()
+    expect(withCostBasis(GAINS, 'AAA', 0)).toBeNull()
+    expect(withCostBasis(GAINS, 'AAA', Number.NaN)).toBeNull()
+    expect(withCostBasis(weightBased, 'AAA', 30)).toBeNull()
+  })
+
+  it('5. holdingGain', () => {
+    const gain = holdingGain({ ticker: 'AAA', shares: 10, weight: 30, costBasis: 50 }, 60)!
+    expect(gain.dollars).toBeCloseTo(100, 9)
+    expect(gain.percent).toBeCloseTo(20, 9)
+    expect(holdingGain({ ticker: 'AAA', shares: 10, weight: 30, costBasis: 50 }, null)).toBeNull()
+    expect(holdingGain({ ticker: 'AAA', shares: 10, weight: 30, costBasis: 50 }, 0)).toBeNull()
+    expect(holdingGain({ ticker: 'AAA', shares: 10, weight: 30 }, 60)).toBeNull()
+    expect(holdingGain({ ticker: 'AAA', weight: 30, costBasis: 50 }, 60)).toBeNull()
+  })
+
+  it('6. portfolioGains totals only the holdings with a basis', () => {
+    const gains = portfolioGains(GAINS, GAIN_PRICES)
+    expect(gains.unrealized!.dollars).toBeCloseTo(50, 9)
+    expect(gains.unrealized!.percent).toBeCloseTo(20 / 3, 9)
+    expect(gains.counted).toBe(2)
+    expect(gains.holdings).toBe(3)
+    expect(gains.realized).toBe(12.5)
+    expect(gains.realizedIncomplete).toBe(true)
+  })
+
+  it('7. portfolioGains with one holding, no realized keys, and no prices', () => {
+    const { realizedGain: _gain, realizedGainIncomplete: _incomplete, ...rest } = GAINS
+    const single: Portfolio = { ...rest, positions: [GAINS.positions[0]] }
+    const gains = portfolioGains(single, GAIN_PRICES)
+    expect(gains.unrealized!.dollars).toBeCloseTo(100, 9)
+    expect(gains.counted).toBe(1)
+    expect(gains.realized).toBeNull()
+    expect(gains.realizedIncomplete).toBe(false)
+    const empty = portfolioGains(single, new Map())
+    expect(empty.unrealized).toBeNull()
+    expect(empty.counted).toBe(0)
+  })
+
+  it('8. valuePortfolio carries each row\'s basis', () => {
+    expect(valuePortfolio(GAINS, GAIN_PRICES).rows.map((row) => row.costBasis)).toEqual([50, null, 50])
   })
 })

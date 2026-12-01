@@ -9,8 +9,8 @@ import { Tooltip } from '../../components/Tooltip'
 import HelpSidebar from '../../components/HelpSidebar'
 import { priceChange } from '../../lib/change'
 import { formatPercent, formatPrice, formatShares } from '../../lib/format'
-import { formatMoney } from '../../lib/optimize'
-import { valuePortfolio } from '../../lib/portfolio'
+import { formatMoney, formatSignedMoney } from '../../lib/optimize'
+import { holdingGain, portfolioGains, positionPrice, valuePortfolio } from '../../lib/portfolio'
 import { isLegacyPortfolio, listPortfolios } from '../../lib/portfolioStore'
 
 type LoadState<T> =
@@ -33,6 +33,10 @@ function signedColor(value: number | null): string {
   if (rounded > 0) return 'text-brand-positive'
   if (rounded < 0) return 'text-brand-negative'
   return MUTED
+}
+
+function signedPercent(value: number): string {
+  return `${value > 0 ? '+' : ''}${formatPercent(value)}`
 }
 
 export function HoldingsPage(): JSX.Element {
@@ -98,6 +102,7 @@ export function HoldingsPage(): JSX.Element {
           .find((signal) => signal.signal === selectedSignal)?.label ?? selectedOption.label
       : selectedOption.label
   const valued = valuePortfolio(current, universeByTicker)
+  const gains = valued.cashFixed ? portfolioGains(current, universeByTicker) : null
   const rows = valued.rows
     .slice()
     .sort((left, right) => right.weight - left.weight)
@@ -148,6 +153,20 @@ export function HoldingsPage(): JSX.Element {
                   </Tooltip>
                 </th>
                 <th className={`${TH} text-right`}>Shares</th>
+                {valued.cashFixed && (
+                  <>
+                    <th className={`${TH} text-right`}>
+                      <Tooltip label="Your average cost per share. Set or change it on the Portfolios page; blank means unknown.">
+                        <span>Avg cost</span>
+                      </Tooltip>
+                    </th>
+                    <th className={`${TH} text-right`}>
+                      <Tooltip label="Gain or loss on shares still held: (last close − avg cost) × shares, and as a percent of their cost. Uses the last close, like Weight %, not the live price.">
+                        <span>Unrealized</span>
+                      </Tooltip>
+                    </th>
+                  </>
+                )}
                 <th className={`${TH} text-right`}>
                   <Tooltip label="Live price during market hours, otherwise the last close. Weights and all analysis use the last close.">
                     <span>Price</span>
@@ -183,6 +202,8 @@ export function HoldingsPage(): JSX.Element {
                   entry?.prior_close,
                 )
                 const day = change.label || '—'
+                const position = current.positions.find((candidate) => candidate.ticker === row.ticker)
+                const gain = position === undefined ? null : holdingGain(position, positionPrice(entry))
 
                 return (
                   <tr key={row.ticker}>
@@ -203,6 +224,16 @@ export function HoldingsPage(): JSX.Element {
                     <td className={`${TD} text-right tabular-nums whitespace-nowrap`}>
                       {row.shares === null ? '—' : formatShares(row.shares)}
                     </td>
+                    {valued.cashFixed && (
+                      <>
+                        <td className={`${TD} text-right tabular-nums whitespace-nowrap ${row.costBasis === null ? MUTED : ''}`}>
+                          {row.costBasis === null ? '—' : formatMoney(row.costBasis)}
+                        </td>
+                        <td className={`${TD} text-right tabular-nums whitespace-nowrap ${gain === null ? MUTED : signedColor(gain.dollars)}`}>
+                          {gain === null ? '—' : `${formatSignedMoney(gain.dollars)} (${signedPercent(gain.percent)})`}
+                        </td>
+                      </>
+                    )}
                     <td className={`${TD} text-right tabular-nums whitespace-nowrap`}>
                       {formatPrice(entry === undefined ? null : entry.current_price ?? entry.last_close ?? entry.regular_market_price)}
                     </td>
@@ -232,6 +263,12 @@ export function HoldingsPage(): JSX.Element {
                     </Tooltip>
                   </td>
                 )}
+                {valued.cashFixed && (
+                  <>
+                    <td className={`${TD} text-right ${MUTED}`}>—</td>
+                    <td className={`${TD} text-right ${MUTED}`}>—</td>
+                  </>
+                )}
                 <td className={`${TD} text-right ${MUTED}`}>—</td>
                 <td className={`${TD} text-right ${MUTED}`}>—</td>
                 <td className={`${TD} text-right ${MUTED}`}>—</td>
@@ -242,6 +279,15 @@ export function HoldingsPage(): JSX.Element {
           </table>
         </div>
       </div>
+      {universe.status === 'ready' && gains !== null && (
+        <p className="text-sm mt-3">
+          {`Unrealized: ${gains.unrealized === null ? '—' : `${formatSignedMoney(gains.unrealized.dollars)} (${signedPercent(gains.unrealized.percent)})`}`}
+          {gains.unrealized !== null && gains.counted < gains.holdings ? ` on ${gains.counted} of ${gains.holdings} holdings` : ''}
+          {gains.unrealized === null ? ' (no holding has an avg cost yet)' : ''}
+          {` · Realized: ${formatSignedMoney(gains.realized ?? 0)}`}
+          {gains.realizedIncomplete ? ' (excludes sales of holdings with no avg cost)' : ''}
+        </p>
+      )}
       <PortfolioCharts key={current.id} portfolio={current} />
     </div>
   )

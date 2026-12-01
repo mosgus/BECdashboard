@@ -1472,6 +1472,16 @@ and it does not block a log: an entered basis becomes the log's opening lot.
 - **Known limits, accepted:**
   - Cash dividends are not credited, so gains are price-only, which is the same as a brokerage's "unrealized gain" column.
   - A stock split leaves the stored shares and basis on the pre-split scale. That is a pre-existing gap in shares-based portfolios, not new.
+- **Always optional (Gunnar, 2026-11-30)**, for shares-based portfolios too. Each holding is independent, so a basis
+  on some holdings and not others is a normal state. Two consequences: totals say how many holdings they cover, and
+  the app records a basis only when it knows the trade price (Add of a new ticker).
+- **The basis is entered in one place: an editable Avg cost cell on `/portfolios`'s positions table (contract 0211).**
+  The New Portfolio dialog does not get a basis column. Two reasons: the cell already works for a portfolio the moment
+  it is created, and the cell is the only way existing portfolios get a basis before CSV import exists. A second
+  input in the composer would also have to thread through `switchEntryMode`, at no gain.
+- **Gains use the last close, not the live price**, which is the same rule as Weight % ("live for display, close for
+  computation"). This keeps unrealized and realized on one price, since sales happen at the last close.
+- **Until the CSV contract, Export CSV drops the basis.** Re-importing a portfolio loses it.
 - **Order:** 0209 covers the data model and trade rules (lib only). Next comes the UI: enter the basis, show gains on Holdings, and show
   realized gain in the Sell dialog. CSV import and export comes last, and waits on a real brokerage export from Gunnar so that the
   column names aren't guessed.

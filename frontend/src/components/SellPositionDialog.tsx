@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import type { JSX } from 'react'
 import type { UniverseEntry } from '../api/client'
 import { formatPercent, formatShares } from '../lib/format'
-import { formatMoney } from '../lib/optimize'
-import { positionPrice, sellPositionWeight, sellSliderMax, SELL_STEP } from '../lib/portfolio'
+import { formatMoney, formatSignedMoney } from '../lib/optimize'
+import { positionPrice, saleGain, sellPositionWeight, sellSliderMax, SELL_STEP } from '../lib/portfolio'
 import type { Portfolio } from '../lib/portfolio'
 
 interface SellPositionDialogProps {
@@ -145,6 +145,12 @@ export function SellPositionDialog({ portfolio, ticker, byTicker, onConfirm, onC
                     ? `Sells all ${formatShares(sale.sharesSold)} shares for ${formatMoney(sale.proceeds)}; ${ticker} leaves the portfolio.`
                     : `Sells ${formatShares(sale.sharesSold)} shares for ${formatMoney(sale.proceeds)}; ${formatPercent(full.holdingWeight - sellWeight)} of ${ticker} remains.`}
               </p>
+              {sale.ok && (() => {
+                const gain = saleGain(sale.sharesSold, held!.costBasis, price!)
+                return gain === null
+                  ? <p className="text-sm mt-1 text-[var(--color-muted)]">{`No average cost is set for ${ticker}, so this sale's gain isn't added to realized gain.`}</p>
+                  : <p className="text-sm mt-1">{`Realizes ${formatSignedMoney(gain)} against an average cost of ${formatMoney(held!.costBasis!)} per share.`}</p>
+              })()}
               <div className="flex justify-end gap-2 mt-5">
                 <button
                   type="button"

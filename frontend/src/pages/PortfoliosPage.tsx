@@ -8,7 +8,7 @@ import { NewPortfolioDialog } from '../components/NewPortfolioDialog'
 import { PositionsTable } from '../components/PositionsTable'
 import { SellPositionDialog } from '../components/SellPositionDialog'
 import { Tooltip } from '../components/Tooltip'
-import { addPositionDiluting, isSharesBased, migrateLegacyPortfolio, removePositionSelling, removePositionToCash, sellPositionWeight, valuePortfolio, withCashDollars } from '../lib/portfolio'
+import { addPositionDiluting, isSharesBased, migrateLegacyPortfolio, removePositionSelling, removePositionToCash, sellPositionWeight, valuePortfolio, withCashDollars, withCostBasis } from '../lib/portfolio'
 import type { Portfolio, Position, StoredPortfolio } from '../lib/portfolio'
 import { downloadTextFile } from '../lib/download'
 import { portfolioCsvFilename, serializePortfolioCsv } from '../lib/portfolioCsv'
@@ -91,6 +91,12 @@ export function PortfoliosPage(): JSX.Element {
       const index = previous.findIndex((portfolio) => portfolio.id === next.id)
       return index === -1 ? [...previous, next] : previous.map((portfolio, i) => (i === index ? next : portfolio))
     })
+  }
+
+  function handleCostBasisChange(ticker: string, basis: number | null): void {
+    if (current === null) return
+    const next = withCostBasis(current, ticker, basis)
+    if (next !== null) persist(next)
   }
 
   function handleCreatePortfolio(portfolio: Portfolio): void {
@@ -388,7 +394,7 @@ export function PortfoliosPage(): JSX.Element {
                     )}
 
                     {positionNotice !== null && <p className="text-sm text-brand-negative mb-3">{positionNotice}</p>}
-                    <PositionsTable valued={valued} onRemove={handleRequestRemove} />
+                    <PositionsTable valued={valued} onRemove={handleRequestRemove} onCostBasisChange={handleCostBasisChange} />
                     {sellTicker !== null && current !== null && (
                       <SellPositionDialog
                         portfolio={current}

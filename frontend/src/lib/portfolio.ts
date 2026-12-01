@@ -44,6 +44,8 @@ export interface ValuedRow {
   name: string | null
   weight: number
   missing: boolean
+  /** The position's saved average cost per share, or null when unknown (contract 0211). */
+  costBasis: number | null
 }
 
 export interface ValuedPortfolio {
@@ -207,6 +209,7 @@ export function valuePortfolio(portfolio: Portfolio, byTicker: Map<string, Unive
       name: entry?.short_name ?? null,
       weight: position.weight,
       missing,
+      costBasis: position.costBasis ?? null,
     }
   })
 
@@ -215,6 +218,77 @@ export function valuePortfolio(portfolio: Portfolio, byTicker: Map<string, Unive
     ? implied === null ? null : implied * portfolio.cashWeight / 100
     : portfolio.cashDollars
   return { rows, cashWeight: portfolio.cashWeight, cashDollars, cashFixed: portfolio.cashDollars !== undefined, missingTickers }
+}
+
+/** Parse the Avg cost field. Trimmed '' → { ok: true, value: null } (clears it). A finite number > 0 → that number.
+ *  Anything else ('0', '-1', 'abc', 'NaN', 'Infinity') → { ok: false }. */
+export function parseCostBasis(raw: string): { ok: true; value: number | null } | { ok: false } {
+  const text = raw.trim()
+  if (text === '') return { ok: true, value: null }
+  const value = Number(text)
+  return isFinitePositive(value) ? { ok: true, value } : { ok: false }
+}
+
+/** Set (number) or clear (null) one holding's average cost per share. Returns null when:
+ *  the portfolio isn't shares-based, the ticker isn't held, or basis is neither null nor a finite number > 0.
+ *  Weights, shares and cash are untouched. Clearing removes the key. */
+export function withCostBasis(portfolio: Portfolio, ticker: string, basis: number | null): Portfolio | null {
+  if (!isSharesBased(portfolio) || !portfolio.positions.some((position) => position.ticker === ticker)) return null
+  if (basis !== null && !isFinitePositive(basis)) return null
+  const positions = portfolio.positions.map((position) => {
+    if (position.ticker !== ticker) return position
+    const { costBasis: _old, ...rest } = position
+    return basis === null ? rest : { ...rest, costBasis: basis }
+  })
+  return { ...portfolio, positions }
+}
+
+export interface HoldingGain {
+  dollars: number
+  percent: number
+}
+
+/** Unrealized gain on one holding at `price`. Null when shares or costBasis is absent, or when
+ *  price is null or not a finite number > 0. */
+export function holdingGain(position: Position, price: number | null): HoldingGain | null {
+  if (!isFinitePositive(position.shares) || !isFinitePositive(position.costBasis) || !isFinitePositive(price)) return null
+  const dollars = (price - position.costBasis) * position.shares
+  return { dollars, percent: dollars / (position.costBasis * position.shares) * 100 }
+}
+
+export interface PortfolioGains {
+  /** Summed over the holdings where holdingGain is non-null; percent = Σdollars / Σ(costBasis × shares) × 100.
+   *  Null when no holding qualifies. */
+  unrealized: HoldingGain | null
+  /** How many holdings the unrealized total includes. */
+  counted: number
+  /** portfolio.positions.length */
+  holdings: number
+  /** portfolio.realizedGain, or null when absent. */
+  realized: number | null
+  /** portfolio.realizedGainIncomplete === true */
+  realizedIncomplete: boolean
+}
+
+/** Prices come from positionPrice(byTicker.get(ticker)): the last close, never the live quote. */
+export function portfolioGains(portfolio: Portfolio, byTicker: Map<string, UniverseEntry>): PortfolioGains {
+  let dollars = 0
+  let cost = 0
+  let counted = 0
+  for (const position of portfolio.positions) {
+    const gain = holdingGain(position, positionPrice(byTicker.get(position.ticker)))
+    if (gain === null) continue
+    dollars += gain.dollars
+    cost += position.costBasis! * position.shares!
+    counted += 1
+  }
+  return {
+    unrealized: counted === 0 ? null : { dollars, percent: dollars / cost * 100 },
+    counted,
+    holdings: portfolio.positions.length,
+    realized: portfolio.realizedGain ?? null,
+    realizedIncomplete: portfolio.realizedGainIncomplete === true,
+  }
 }
 
 function isValidCurrentPosition(value: unknown): value is Position {
