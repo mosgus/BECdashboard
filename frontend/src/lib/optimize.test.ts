@@ -638,3 +638,101 @@ describe('cash deployment', () => {
     expect(output[0].change).toBeCloseTo(0.139, 6)
   })
 })
+
+describe('applyPlan cost basis (contract 0209)', () => {
+  const APPLY_BASIS: Portfolio = {
+    id: 'apply-basis', name: 'Apply basis', updatedAt: '2026-11-30T00:00:00Z',
+    cashDollars: 0, cashWeight: 0,
+    positions: [
+      { ticker: 'AAA', shares: 10, weight: 600 / 1100 * 100, costBasis: 50 },
+      { ticker: 'BBB', shares: 20, weight: 500 / 1100 * 100, costBasis: 30 },
+    ],
+  }
+  const BASIS_CLOSES = new Map<string, number | null>([['AAA', 60], ['BBB', 25]])
+  const HALF = { tickers: ['AAA', 'BBB'], target_weights: { AAA: 0.5, BBB: 0.5 }, feasible: true }
+  const ALL_AAA = { tickers: ['AAA', 'BBB'], target_weights: { AAA: 1, BBB: 0 }, feasible: true }
+  const INVESTED = 13.7 * 187.31 + 41.25 * 52.07 + 7.333 * 412.66 + 120.5 * 23.19 + 3.9 * 901.4
+  const NOOP_CLOSES = new Map<string, number | null>([['AAA', 187.31], ['BBB', 52.07], ['CCC', 412.66], ['DDD', 23.19], ['EEE', 901.4]])
+  const NOOP_POSITIONS: Portfolio['positions'] = [
+    { ticker: 'AAA', shares: 13.7, weight: 13.7 * 187.31 / INVESTED * 100 },
+    { ticker: 'BBB', shares: 41.25, weight: 41.25 * 52.07 / INVESTED * 100 },
+    { ticker: 'CCC', shares: 7.333, weight: 7.333 * 412.66 / INVESTED * 100 },
+    { ticker: 'DDD', shares: 120.5, weight: 120.5 * 23.19 / INVESTED * 100 },
+    { ticker: 'EEE', shares: 3.9, weight: 3.9 * 901.4 / INVESTED * 100 },
+  ]
+  const NOOP_PORTFOLIO: Portfolio = {
+    id: 'noop', name: 'No-op', updatedAt: '2026-11-30T00:00:00Z', cashDollars: 0, cashWeight: 0,
+    positions: NOOP_POSITIONS,
+  }
+  const NOOP_RESPONSE = {
+    tickers: ['AAA', 'BBB', 'CCC', 'DDD', 'EEE'],
+    target_weights: {
+      AAA: 13.7 * 187.31 / INVESTED, BBB: 41.25 * 52.07 / INVESTED, CCC: 7.333 * 412.66 / INVESTED,
+      DDD: 120.5 * 23.19 / INVESTED, EEE: 3.9 * 901.4 / INVESTED,
+    },
+    feasible: true,
+  }
+
+  function applied(portfolio: Portfolio, response: typeof HALF) {
+    const plan = applyPlan(portfolio, response, BASIS_CLOSES)
+    if (!plan.ok) throw new Error(plan.reason)
+    return plan
+  }
+  const find = (portfolio: Portfolio, ticker: string) => portfolio.positions.find((position) => position.ticker === ticker)!
+
+  it('13. a sell-down keeps the basis, a buy-up averages it, and the sale is realized', () => {
+    const { portfolio } = applied(APPLY_BASIS, HALF)
+    expect(find(portfolio, 'AAA').costBasis).toBe(50)
+    expect(find(portfolio, 'BBB').costBasis).toBeCloseTo(650 / 22, 9)
+    expect(portfolio.realizedGain).toBeCloseTo(25 / 3, 9)
+  })
+
+  it('14. a removed ticker records its sale', () => {
+    const plan = applied(APPLY_BASIS, ALL_AAA)
+    expect(plan.removed).toEqual(['BBB'])
+    expect(find(plan.portfolio, 'AAA').costBasis).toBeCloseTo(600 / 11, 9)
+    expect(plan.portfolio.realizedGain).toBeCloseTo(-100, 9)
+  })
+
+  it('15. existing realized gain carries through', () => {
+    const { portfolio } = applied({ ...APPLY_BASIS, realizedGain: 10 }, HALF)
+    expect(portfolio.realizedGain).toBeCloseTo(10 + 25 / 3, 9)
+  })
+
+  it('16. an unknown basis stays unknown and marks the total incomplete', () => {
+    const { costBasis: _dropped, ...aaa } = APPLY_BASIS.positions[0]
+    const { portfolio } = applied({ ...APPLY_BASIS, positions: [aaa, APPLY_BASIS.positions[1]] }, HALF)
+    expect('costBasis' in find(portfolio, 'AAA')).toBe(false)
+    expect('realizedGain' in portfolio).toBe(false)
+    expect(portfolio.realizedGainIncomplete).toBe(true)
+    expect(find(portfolio, 'BBB').costBasis).toBeCloseTo(650 / 22, 9)
+  })
+
+  it("17. 'cleared' mode drops every basis and keeps the realized gain", () => {
+    const cleared: Portfolio = {
+      id: 'c', name: 'C', updatedAt: '2026-11-30T00:00:00Z', cashWeight: 0, realizedGain: 25,
+      positions: [{ ticker: 'AAA', shares: 10, weight: 50, costBasis: 50 }, { ticker: 'BBB', weight: 50 }],
+    }
+    const plan = applied(cleared, HALF)
+    expect(plan.sharesMode).toBe('cleared')
+    expect(plan.portfolio.positions.some((position) => 'costBasis' in position)).toBe(false)
+    expect(plan.portfolio.realizedGain).toBe(25)
+  })
+
+  it('ignores float-noise share changes for unknown and known basis', () => {
+    const unknown = applyPlan(NOOP_PORTFOLIO, NOOP_RESPONSE, NOOP_CLOSES)
+    if (!unknown.ok) throw new Error(unknown.reason)
+    expect(unknown.portfolio.positions.some((position, index) => position.shares !== NOOP_POSITIONS[index].shares)).toBe(true)
+    expect('realizedGainIncomplete' in unknown.portfolio).toBe(false)
+    expect('realizedGain' in unknown.portfolio).toBe(false)
+
+    const knownPortfolio: Portfolio = {
+      ...NOOP_PORTFOLIO,
+      positions: NOOP_POSITIONS.map((position) => ({ ...position, costBasis: 100 })),
+    }
+    const known = applyPlan(knownPortfolio, NOOP_RESPONSE, NOOP_CLOSES)
+    if (!known.ok) throw new Error(known.reason)
+    expect('realizedGain' in known.portfolio).toBe(false)
+    known.portfolio.positions.forEach((position) => expect(position.costBasis).toBe(100))
+  })
+})

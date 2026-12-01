@@ -24,8 +24,10 @@ report and stopping. Nothing else.
 
 Read-only git is fine: `git status`, `git diff`, `git log`, `git show`.
 
-**2. Only touch files the contract names.** No exceptions. No `rm -rf`. Never edit `.env*`, never
-modify `.git/`.
+**2. Only touch files the contract names.** One exception, and only one: the `Status:` line of the
+contract you are executing, which steps 3 and 7 below require you to set. No other edit to the contract
+file, and no other file. No `rm -rf`. Never edit `.env*`, never modify `.git/`.
+*(Exception added 2026-11-30, after contract 0210 was correctly BLOCKED on this rule contradicting step 3.)*
 
 **3. No new dependencies** unless the contract lists them.
 

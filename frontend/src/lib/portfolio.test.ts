@@ -4,6 +4,7 @@ import { tradeBasis } from './optimize'
 import {
   addPositionBuying,
   addPositionDiluting,
+  basisAfterBuy,
   cashFromPositions,
   creationCashDollars,
   impliedPortfolioValue,
@@ -13,6 +14,7 @@ import {
   remarkPortfolio,
   removePositionSelling,
   removePositionToCash,
+  saleGain,
   sellPositionWeight,
   sellSliderMax,
   summariseDraft,
@@ -981,5 +983,116 @@ describe('Portfolios price at the last close (decision 2026-10-01)', () => {
     if (!result.ok) throw new Error(result.reason)
     expect(result.cost).toBeCloseTo(30, 6)
     expect(result.portfolio.cashDollars).toBeCloseTo(70, 6)
+  })
+})
+
+describe('cost basis (contract 0209)', () => {
+  const prices = new Map([['AAA', entry(60)], ['BBB', entry(25)], ['CCC', entry(40)]])
+  const BASIS: Portfolio = {
+    id: 'basis', name: 'Basis', updatedAt: '2026-11-30T00:00:00Z',
+    cashDollars: 1000,
+    cashWeight: 1000 / 2100 * 100,
+    positions: [
+      { ticker: 'AAA', shares: 10, weight: 600 / 2100 * 100, costBasis: 50 },
+      { ticker: 'BBB', shares: 20, weight: 500 / 2100 * 100 },
+    ],
+  }
+  const find = (p: Portfolio, ticker: string) => p.positions.find((position) => position.ticker === ticker)!
+
+  function bought(ticker: string, shares: number): Portfolio {
+    const result = addPositionBuying(BASIS, ticker, shares, prices)
+    if (!result.ok) throw new Error(result.reason)
+    return result.portfolio
+  }
+
+  function sold(ticker: string, weight: number): Extract<ReturnType<typeof sellPositionWeight>, { ok: true }> {
+    const result = sellPositionWeight(BASIS, ticker, weight, prices)
+    if (!result.ok) throw new Error(result.reason)
+    return result
+  }
+
+  function removed(source: Portfolio, ticker: string): Portfolio {
+    const result = removePositionSelling(source, ticker, prices)
+    if (result === null) throw new Error('removePositionSelling returned null')
+    return result
+  }
+
+  it('1. buying more of a held ticker averages the basis', () => {
+    const next = bought('AAA', 10)
+    expect(find(next, 'AAA').costBasis).toBeCloseTo(55, 9)
+    expect(find(next, 'AAA').shares).toBe(20)
+  })
+
+  it('2. buying more of a held ticker with an unknown basis leaves it unknown', () => {
+    expect('costBasis' in find(bought('BBB', 4), 'BBB')).toBe(false)
+  })
+
+  it('3. buying a new ticker records the last close as its basis', () => {
+    expect(find(bought('CCC', 5), 'CCC').costBasis).toBe(40)
+  })
+
+  it('4. a partial sale keeps the basis and records the gain', () => {
+    const result = sold('AAA', 300 / 2100 * 100)
+    expect(result.soldAll).toBe(false)
+    expect(find(result.portfolio, 'AAA').costBasis).toBe(50)
+    expect(result.portfolio.realizedGain).toBeCloseTo(50, 6)
+    expect('realizedGainIncomplete' in result.portfolio).toBe(false)
+  })
+
+  it('5. removing a holding by selling records its full gain', () => {
+    expect(removed(BASIS, 'AAA').realizedGain).toBeCloseTo(100, 9)
+  })
+
+  it('6. selling everything through sellPositionWeight records the sale once', () => {
+    const result = sold('AAA', Number.POSITIVE_INFINITY)
+    expect(result.soldAll).toBe(true)
+    expect(result.portfolio.realizedGain).toBeCloseTo(100, 9)
+  })
+
+  it('7. selling at an unknown basis marks the total incomplete without changing it', () => {
+    const next = removed(BASIS, 'BBB')
+    expect('realizedGain' in next).toBe(false)
+    expect(next.realizedGainIncomplete).toBe(true)
+  })
+
+  it('8. a sale adds to an existing realized gain', () => {
+    expect(removed({ ...BASIS, realizedGain: 25 }, 'AAA').realizedGain).toBeCloseTo(125, 9)
+  })
+
+  it('9. a sale below basis records a loss', () => {
+    const lossy: Portfolio = { ...BASIS, positions: [{ ...BASIS.positions[0], costBasis: 70 }, BASIS.positions[1]] }
+    expect(removed(lossy, 'AAA').realizedGain).toBeCloseTo(-100, 9)
+  })
+
+  it('10. other trade functions preserve the realized fields and the basis', () => {
+    const P: Portfolio = { ...BASIS, realizedGain: 25, realizedGainIncomplete: true }
+    const remarked = remarkPortfolio(P, prices)!
+    const results = [
+      remarked,
+      withCashDollars(P, 500, prices)!,
+      addPositionDiluting(P, { ticker: 'CCC', weight: 1 })!,
+      removePositionToCash(P, 'BBB')!,
+    ]
+    for (const result of results) {
+      expect(result.realizedGain).toBe(25)
+      expect(result.realizedGainIncomplete).toBe(true)
+    }
+    expect(find(remarked, 'AAA').costBasis).toBe(50)
+  })
+
+  it('11. validation rejects a bad basis or realized gain', () => {
+    const withAaa = (patch: Partial<Portfolio['positions'][number]>): Portfolio =>
+      ({ ...BASIS, positions: [{ ...BASIS.positions[0], ...patch }, BASIS.positions[1]] })
+    expect(isValidCurrentPortfolio(withAaa({ costBasis: 0 }))).toBe(false)
+    expect(isValidCurrentPortfolio(withAaa({ costBasis: -1 }))).toBe(false)
+    expect(isValidCurrentPortfolio({ ...BASIS, realizedGain: Number.NaN })).toBe(false)
+    expect(isValidCurrentPortfolio(BASIS)).toBe(true)
+  })
+
+  it('12. helpers', () => {
+    expect(basisAfterBuy(0, undefined, 5, 40)).toBe(40)
+    expect(basisAfterBuy(10, undefined, 5, 40)).toBeUndefined()
+    expect(saleGain(5, undefined, 60)).toBeNull()
+    expect(saleGain(5, 50, 60)).toBe(50)
   })
 })

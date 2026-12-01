@@ -4,6 +4,8 @@ export interface Position {
   ticker: string
   weight: number
   shares?: number
+  /** Average cost per share in dollars (contract 0209). Absent = unknown — never 0, never a stand-in. */
+  costBasis?: number
 }
 
 export interface Portfolio {
@@ -15,6 +17,10 @@ export interface Portfolio {
   /** Fixed cash in dollars. Present only on shares-based portfolios (contract 0129); weights are then
    *  a snapshot re-marked from shares × price whenever the Universe loads. */
   cashDollars?: number
+  /** Running realized gain in dollars from sales at a known basis (contract 0209). May be negative. */
+  realizedGain?: number
+  /** Set once any sale of shares with an unknown basis has happened; `realizedGain` excludes it. */
+  realizedGainIncomplete?: true
 }
 
 export interface LegacyPosition {
@@ -64,6 +70,37 @@ function isFinitePositive(value: unknown): value is number {
 
 function isFiniteNonNegative(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value >= 0
+}
+
+/** Average cost per share after buying `bought` shares at `price` on top of `held` shares.
+ *  held === 0 → price. heldBasis undefined (and held > 0) → undefined. Otherwise the weighted average
+ *  (held × heldBasis + bought × price) / (held + bought). */
+export function basisAfterBuy(held: number, heldBasis: number | undefined, bought: number, price: number): number | undefined {
+  if (held === 0) return price
+  if (heldBasis === undefined) return undefined
+  return (held * heldBasis + bought * price) / (held + bought)
+}
+
+/** Dollar gain from selling `sold` shares at `price`: (price − basis) × sold. Null when basis is undefined. */
+export function saleGain(sold: number, basis: number | undefined, price: number): number | null {
+  if (basis === undefined) return null
+  return (price - basis) * sold
+}
+
+/** Record one sale on the portfolio. A number adds to realizedGain (absent counts as 0).
+ *  null leaves realizedGain as it was (absent stays absent) and sets realizedGainIncomplete: true. */
+export function recordSale(portfolio: Portfolio, gain: number | null): Portfolio {
+  if (gain === null) return { ...portfolio, realizedGainIncomplete: true }
+  return { ...portfolio, realizedGain: (portfolio.realizedGain ?? 0) + gain }
+}
+
+/** The portfolio's realizedGain / realizedGainIncomplete keys, each present only when set on the input.
+ *  For functions that build a Portfolio as an object literal. */
+export function realizedFields(portfolio: Portfolio): Pick<Portfolio, 'realizedGain' | 'realizedGainIncomplete'> {
+  return {
+    ...(portfolio.realizedGain === undefined ? {} : { realizedGain: portfolio.realizedGain }),
+    ...(portfolio.realizedGainIncomplete === undefined ? {} : { realizedGainIncomplete: portfolio.realizedGainIncomplete }),
+  }
 }
 
 /** Residue below this is float noise, not an allocation. Symmetric. */
@@ -189,7 +226,8 @@ function isValidCurrentPosition(value: unknown): value is Position {
     typeof candidate.weight === 'number' &&
     Number.isFinite(candidate.weight) &&
     candidate.weight > 0 &&
-    (candidate.shares === undefined || (typeof candidate.shares === 'number' && Number.isFinite(candidate.shares) && candidate.shares > 0))
+    (candidate.shares === undefined || (typeof candidate.shares === 'number' && Number.isFinite(candidate.shares) && candidate.shares > 0)) &&
+    (candidate.costBasis === undefined || isFinitePositive(candidate.costBasis))
   )
 }
 
@@ -206,7 +244,9 @@ export function isValidCurrentPortfolio(value: unknown): value is Portfolio {
     !Array.isArray(candidate.positions) ||
     !candidate.positions.every(isValidCurrentPosition) ||
     typeof candidate.updatedAt !== 'string' ||
-    (candidate.cashDollars !== undefined && !isFiniteNonNegative(candidate.cashDollars))
+    (candidate.cashDollars !== undefined && !isFiniteNonNegative(candidate.cashDollars)) ||
+    (candidate.realizedGain !== undefined && !(typeof candidate.realizedGain === 'number' && Number.isFinite(candidate.realizedGain))) ||
+    (candidate.realizedGainIncomplete !== undefined && candidate.realizedGainIncomplete !== true)
   ) {
     return false
   }
@@ -245,6 +285,7 @@ export function remarkPortfolio(portfolio: Portfolio, byTicker: Map<string, Univ
     positions: valued.map(({ position, value }) => ({ ...position, weight: value / total * 100 })),
     updatedAt: portfolio.updatedAt,
     cashDollars,
+    ...realizedFields(portfolio),
   }
   return isValidCurrentPortfolio(remarked) ? remarked : null
 }
@@ -324,6 +365,7 @@ export function addPositionDiluting(portfolio: Portfolio, position: Position): P
     cashWeight,
     positions,
     updatedAt: portfolio.updatedAt,
+    ...realizedFields(portfolio),
   }
 }
 
@@ -343,6 +385,7 @@ export function removePositionToCash(portfolio: Portfolio, ticker: string): Port
     cashWeight,
     positions,
     updatedAt: portfolio.updatedAt,
+    ...realizedFields(portfolio),
   }
 }
 
@@ -363,7 +406,8 @@ export function removePositionSelling(
 
   const base = removePositionToCash(portfolio, ticker)
   if (base === null) return null
-  return withCashDollars({ ...base, cashDollars: 0 }, portfolio.cashDollars! + proceeds, byTicker)
+  const next = withCashDollars({ ...base, cashDollars: 0 }, portfolio.cashDollars! + proceeds, byTicker)
+  return next === null ? null : recordSale(next, saleGain(position.shares!, position.costBasis, price))
 }
 
 export const SELL_STEP = 0.01
@@ -404,8 +448,9 @@ export function sellPositionWeight(
   const positions = portfolio.positions.map((position) => position.ticker === ticker
     ? { ...position, shares: position.shares! - sharesSold }
     : position)
-  const next = withCashDollars({ ...portfolio, positions }, portfolio.cashDollars! + proceeds, byTicker)
-  if (next === null) return { ok: false, reason: 'unpriced-holding' }
+  const afterSale = withCashDollars({ ...portfolio, positions }, portfolio.cashDollars! + proceeds, byTicker)
+  if (afterSale === null) return { ok: false, reason: 'unpriced-holding' }
+  const next = recordSale(afterSale, saleGain(sharesSold, held.costBasis, price))
   return { ok: true, portfolio: next, sharesSold, proceeds, soldAll: false, holdingWeight }
 }
 
@@ -434,14 +479,18 @@ export function addPositionBuying(
 
   const cashAfter = Math.max(0, portfolio.cashDollars! - cost)
   if (held) {
-    const positions = portfolio.positions.map((position) =>
-      position.ticker === ticker ? { ...position, shares: position.shares! + shares } : position)
+    const positions = portfolio.positions.map((position) => {
+      if (position.ticker !== ticker) return position
+      const { costBasis: oldBasis, ...rest } = position
+      const costBasis = basisAfterBuy(position.shares!, oldBasis, shares, price)
+      return { ...rest, shares: position.shares! + shares, ...(costBasis === undefined ? {} : { costBasis }) }
+    })
     const next = withCashDollars({ ...portfolio, positions }, cashAfter, byTicker)
     if (next === null) return { ok: false, reason: 'unpriced-holding' }
     return { ok: true, portfolio: next, cost }
   }
 
-  const base = addPositionDiluting(portfolio, { ticker, weight: 1, shares })
+  const base = addPositionDiluting(portfolio, { ticker, weight: 1, shares, costBasis: price })
   if (base === null) return { ok: false, reason: 'invalid' }
   const next = withCashDollars({ ...base, cashDollars: 0 }, cashAfter, byTicker)
   if (next === null) return { ok: false, reason: 'unpriced-holding' }

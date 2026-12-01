@@ -1438,6 +1438,44 @@ Weight-based portfolios keep the dilute-to-make-room form.
   - **Trades (Add, Sell, Cash edits on `/portfolios`) are computation, not display.** They write the shares and cash dollars that every analysis tab reads. If they priced live, Apply would again trade at a different price than Sell does.
   - **Cost, accepted:** on Holdings, intraday, Price × Shares ≠ Weight %. The Weight and Price tooltips say which price each one uses.
 
+**Cost basis: average cost per share, kept current by every trade (Gunnar, 2026-11-30; contracts 0209 onward).**
+Before this, a portfolio had no history. Risk & Perf's Performance runs *today's* weights back over a window,
+which shows how the current holdings would have done, not how the portfolio did. It is also flattered by
+hindsight, because names tend to be held *because* they went up. A full trade log (dated trades plus deposits and
+withdrawals) would give a real since-inception return. It was deferred for two reasons. It is a much larger change.
+And a log in `localStorage` is history that one "clear site data" destroys for good. Positions can be
+retyped; a log cannot. So a log forces the server-storage-and-auth question first. Cost basis is the smaller step,
+and it does not block a log: an entered basis becomes the log's opening lot.
+- **Shape.** `Position.costBasis?: number` is the average cost per share in dollars, `> 0`. It is absent when
+  unknown. `Portfolio.realizedGain?: number` is a running dollar total and may be negative.
+  `Portfolio.realizedGainIncomplete?: true` is set once any sale happened at an unknown basis.
+- **Shares-based portfolios only.** Weight-based portfolios have no share counts, so a per-share cost means
+  nothing there. The UI hides it for them.
+- **Average cost, not FIFO or tax lots.** The US default for stocks is FIFO. Total unrealized gain is identical
+  under either method; only the split between realized and unrealized moves. Tax lots are out of scope for an
+  analysis tool.
+- **Every trade path maintains it**, because a hand-entered field goes stale after the first app-made trade:
+  | action | basis | realized |
+  |---|---|---|
+  | buy more of a held ticker (Add, or Apply raising shares) | `(held×basis + bought×close) / (held+bought)` | — |
+  | buy a new ticker (Add) | the last close | — |
+  | sell some or all (Sell dialog, Remove, Apply lowering or removing) | unchanged | `+= (close − basis) × sold` |
+  | buy more when the basis is unknown | stays unknown | — |
+  | sell when the basis is unknown | — | total unchanged, `realizedGainIncomplete = true` |
+  | remove by weight (weight-based, or the 0131 no-price fallback) | — | untouched: there is no sale price |
+  Apply can't add a new ticker (`applyPlan` rejects a changed ticker set), so Apply never takes the "new ticker" row.
+- **Unknown never defaults to the last close.** That would show a fabricated $0 gain, which is worse than "—".
+  Newly created portfolios have no basis until the user enters one (UI contract after 0209).
+- **Bad stored values are stripped on read, never rejected.** `listPortfolios` *drops* any record failing
+  `isValidCurrentPortfolio`, so a stricter validator would make a whole portfolio vanish over one bad field.
+  `normaliseStoredPortfolio` removes an invalid `costBasis`/`realizedGain`/`realizedGainIncomplete` instead.
+- **Known limits, accepted:**
+  - Cash dividends are not credited, so gains are price-only, which is the same as a brokerage's "unrealized gain" column.
+  - A stock split leaves the stored shares and basis on the pre-split scale. That is a pre-existing gap in shares-based portfolios, not new.
+- **Order:** 0209 covers the data model and trade rules (lib only). Next comes the UI: enter the basis, show gains on Holdings, and show
+  realized gain in the Sell dialog. CSV import and export comes last, and waits on a real brokerage export from Gunnar so that the
+  column names aren't guessed.
+
 **In a shares-only CSV, `CASH`'s `shares` cell is dollars (contract 0125, decided 2026-09-29).** A file with a shares column and no weight column already seeded shares mode, whose cash field is in dollars. But the parser only read `CASH` from the weight column, so a brokerage-style `ticker,shares` file was rejected on its cash line. Cash is now treated as $1 per share. That fits how holdings files already list money-market cash, and it needs no new column. Rejected: a `value` column read only on the `CASH` row, which would add a column to the format we own to serve one row. The cost we accept is that one column's unit depends on the row. That's why it is confined to shares-only files: any file with a weight column still reads `CASH` as a percentage and rejects a `CASH` row with no weight. Dollars never enter the 100% checks. `$` signs and thousands separators are still rejected, deliberately — the same no-format-guessing rule as the CSV decision above.
 
 **`Update all data N` is now `Refresh prices`** and posts to `POST /universe/quotes/refresh`, forcing

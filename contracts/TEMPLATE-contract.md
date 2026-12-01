@@ -22,7 +22,8 @@ Modify:
 - `path/to/existing.py` — <what changes, specifically>
 
 **Touch nothing else.** If the work appears to require editing a file not on this list, stop and
-report `BLOCKED` instead of editing it.
+report `BLOCKED` instead of editing it. The one exception is this contract's own `Status:` line, which you set as your
+prompt instructs.
 
 **`reference files/` is read-only and never belongs on a file list.** Read it as much as the work
 needs — that is what it is for — but it is a snapshot of other working software kept so its behaviour

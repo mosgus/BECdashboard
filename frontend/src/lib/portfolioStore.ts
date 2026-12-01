@@ -1,4 +1,4 @@
-import { isValidCurrentPortfolio, remarkPortfolio, WEIGHT_EPSILON } from './portfolio'
+import { isValidCurrentPortfolio, realizedFields, remarkPortfolio, WEIGHT_EPSILON } from './portfolio'
 import type { LegacyPortfolio, Portfolio, StoredPortfolio } from './portfolio'
 import type { UniverseEntry } from '../api/client'
 
@@ -31,12 +31,25 @@ export function isLegacyPortfolio(value: StoredPortfolio): value is LegacyPortfo
   return 'cash' in value
 }
 
+/** Drop an unusable costBasis from a stored position; anything that isn't an object is left for validation. */
+function normaliseStoredPosition(value: unknown): unknown {
+  if (typeof value !== 'object' || value === null || !('costBasis' in value)) return value
+  const { costBasis, ...rest } = value as Record<string, unknown>
+  return isFiniteNumber(costBasis) && costBasis > 0 ? value : rest
+}
+
 function normaliseStoredPortfolio(value: unknown): unknown {
   if (typeof value !== 'object' || value === null) return value
   const candidate = value as Record<string, unknown>
-  const { basisDate: _basisDate, ...withoutBasisDate } = candidate
-  if (typeof candidate.cashWeight !== 'number' || !(candidate.cashWeight < 0 && candidate.cashWeight > -WEIGHT_EPSILON)) return withoutBasisDate
-  return { ...withoutBasisDate, cashWeight: 0 }
+  const { basisDate: _basisDate, realizedGain, realizedGainIncomplete, ...rest } = candidate
+  const next: Record<string, unknown> = {
+    ...rest,
+    ...(isFiniteNumber(realizedGain) ? { realizedGain } : {}),
+    ...(realizedGainIncomplete === true ? { realizedGainIncomplete } : {}),
+  }
+  if (Array.isArray(next.positions)) next.positions = next.positions.map(normaliseStoredPosition)
+  if (typeof candidate.cashWeight !== 'number' || !(candidate.cashWeight < 0 && candidate.cashWeight > -WEIGHT_EPSILON)) return next
+  return { ...next, cashWeight: 0 }
 }
 
 /** Read both schemas without discarding valid legacy data. Browser storage is user-editable and
@@ -65,6 +78,7 @@ export function savePortfolio(portfolio: Portfolio): void {
       positions: portfolio.positions,
       updatedAt: new Date().toISOString(),
       ...(portfolio.cashDollars === undefined ? {} : { cashDollars: portfolio.cashDollars }),
+      ...realizedFields(portfolio),
     }
     const existing = listPortfolios()
     const index = existing.findIndex((candidate) => candidate.id === stamped.id)

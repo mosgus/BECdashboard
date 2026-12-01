@@ -1,7 +1,7 @@
 import type { Frontier, OptimizeCurves, OptimizeMetrics, OptimizeRebalance, OptimizeRequest, OptimizeResponse, PinnedHolding } from '../api/client'
 import { downsample } from './chart'
-import { isValidCurrentPortfolio } from './portfolio'
-import type { Portfolio } from './portfolio'
+import { basisAfterBuy, isValidCurrentPortfolio, realizedFields, recordSale, saleGain } from './portfolio'
+import type { Portfolio, Position } from './portfolio'
 import { DOLLAR_WEIGHT_TOLERANCE_PP } from './portfolioChart'
 import { datePart, filenameSafeName, quote } from './portfolioCsv'
 import { formatShares } from './format'
@@ -114,6 +114,8 @@ export interface FrontierChartData {
 }
 
 export const APPLY_MIN_FRACTION = 0.0005
+/** A recomputed share count within this fraction of the old one is the same holding, not a trade (contract 0210). */
+export const SHARE_NOISE = 1e-9
 
 export type ApplyBlockedReason = 'tickers-changed' | 'infeasible' | 'short' | 'no-price' | 'invalid'
 export type ApplySharesMode = 'recomputed' | 'cleared' | 'none'
@@ -180,21 +182,35 @@ export function applyPlan(portfolio: Portfolio, response: ApplySource, lastClose
   }
 
   const kept = portfolio.positions.filter((position) => response.target_weights[position.ticker] >= APPLY_MIN_FRACTION)
-  const removed = portfolio.positions.filter((position) => response.target_weights[position.ticker] < APPLY_MIN_FRACTION).map((position) => position.ticker)
+  const removedPositions = portfolio.positions.filter((position) => response.target_weights[position.ticker] < APPLY_MIN_FRACTION)
+  const removed = removedPositions.map((position) => position.ticker)
   const targetTotal = kept.reduce((sum, position) => sum + response.target_weights[position.ticker], 0)
   const investedValue = sharesMode === 'recomputed'
     ? portfolio.positions.reduce((sum, position) => sum + position.shares! * prices[position.ticker], 0)
     : 0
   const cashDollars = sharesMode === 'recomputed' ? portfolio.cashDollars : undefined
   const split = cashSplit(investedValue, portfolio.cashWeight, cashAfter, cashDollars)
-  const positions = kept.map((position) => {
+  // Gains from shares the plan sells, in order; null = sold at an unknown basis (contract 0209).
+  const sales: Array<number | null> = []
+  const positions = kept.map((position): Position => {
     const fraction = response.target_weights[position.ticker] / targetTotal
     const weight = fraction * (100 - cashAfter)
-    return sharesMode === 'recomputed'
-      ? { ticker: position.ticker, weight, shares: fraction * split.sizedValue / prices[position.ticker] }
-      : { ticker: position.ticker, weight }
+    if (sharesMode !== 'recomputed') return { ticker: position.ticker, weight }
+    const close = prices[position.ticker]
+    const shares = fraction * split.sizedValue / close
+    const oldShares = position.shares!
+    let costBasis = position.costBasis
+    if (Math.abs(shares - oldShares) > SHARE_NOISE * oldShares) {
+      if (shares > oldShares) costBasis = basisAfterBuy(oldShares, position.costBasis, shares - oldShares, close)
+      else if (shares < oldShares) sales.push(saleGain(oldShares - shares, position.costBasis, close))
+    }
+    return { ticker: position.ticker, weight, shares, ...(costBasis === undefined ? {} : { costBasis }) }
   })
-  const next: Portfolio = { id: portfolio.id, name: portfolio.name, cashWeight: cashAfter, positions, updatedAt: portfolio.updatedAt, ...(cashDollars === undefined ? {} : { cashDollars: split.cashAfterDollars }) }
+  if (sharesMode === 'recomputed') {
+    for (const position of removedPositions) sales.push(saleGain(position.shares!, position.costBasis, prices[position.ticker]))
+  }
+  let next: Portfolio = { id: portfolio.id, name: portfolio.name, cashWeight: cashAfter, positions, updatedAt: portfolio.updatedAt, ...(cashDollars === undefined ? {} : { cashDollars: split.cashAfterDollars }), ...realizedFields(portfolio) }
+  for (const gain of sales) next = recordSale(next, gain)
   if (!isValidCurrentPortfolio(next)) return { ok: false, reason: 'invalid' }
   return { ok: true, portfolio: next, sharesMode, removed }
 }

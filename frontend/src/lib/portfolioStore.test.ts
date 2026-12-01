@@ -98,3 +98,46 @@ describe('shares-based storage', () => {
     expect(storage.setItem).not.toHaveBeenCalled()
   })
 })
+
+describe('cost basis storage (contract 0209)', () => {
+  it('18. saves the basis and the realized fields', () => {
+    const storage = stubStorage([])
+    savePortfolio({
+      ...storedPortfolio(0),
+      positions: [{ ticker: 'AAPL', weight: 100, shares: 2, costBasis: 50 }],
+      cashDollars: 0,
+      realizedGain: 12.5,
+      realizedGainIncomplete: true,
+    })
+    const saved = JSON.parse(storage.setItem.mock.calls[0][1])
+    expect(saved[0].positions[0].costBasis).toBe(50)
+    expect(saved[0].realizedGain).toBe(12.5)
+    expect(saved[0].realizedGainIncomplete).toBe(true)
+  })
+
+  it('19. strips invalid stored values instead of dropping the portfolio', () => {
+    stubStorage([{
+      ...storedPortfolio(0),
+      positions: [{ ticker: 'AAPL', weight: 100, shares: 2, costBasis: 0 }],
+      realizedGain: null,
+      realizedGainIncomplete: false,
+    }])
+    const listed = listPortfolios()
+    expect(listed).toHaveLength(1)
+    const portfolio = listed[0] as Portfolio
+    expect('costBasis' in portfolio.positions[0]).toBe(false)
+    expect('realizedGain' in portfolio).toBe(false)
+    expect('realizedGainIncomplete' in portfolio).toBe(false)
+  })
+
+  it('20. strips a non-numeric basis and keeps a valid one', () => {
+    const withBasis = (costBasis: unknown) => ({ ...storedPortfolio(0), positions: [{ ticker: 'AAPL', weight: 100, shares: 2, costBasis }] })
+    stubStorage([withBasis('50')])
+    const stripped = listPortfolios()
+    expect(stripped).toHaveLength(1)
+    expect('costBasis' in (stripped[0] as Portfolio).positions[0]).toBe(false)
+
+    stubStorage([withBasis(50)])
+    expect((listPortfolios()[0] as Portfolio).positions[0].costBasis).toBe(50)
+  })
+})
