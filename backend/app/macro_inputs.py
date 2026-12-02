@@ -69,8 +69,8 @@ class Slot:
 
 SLOTS: tuple[Slot, ...] = (
     Slot("factset", "FactSet CY pull (estimates and ETF holdings)", "FactSet", "FactSet_CY_Pull.xlsx", None),
-    Slot("macro", "Bloomberg macro series", "Bloomberg", "Bloomberg_Macro_Data.xlsx", None),
-    Slot("pmis", "S&P Global PMIs", "S&P Global", "PMIs.xlsx", None),
+    Slot("macro", "Bloomberg macro series", "Bloomberg", "Bloomberg_Macro_Data_Values.xlsx", None),
+    Slot("pmis", "S&P Global PMIs", "S&P Global", "PMIs_Values.xlsx", None),
 )
 _SLOT_BY_ID = {slot.id: slot for slot in SLOTS}
 
@@ -81,6 +81,16 @@ class MacroInputError(ValueError):
     def __init__(self, slot_id: str, message: str):
         super().__init__(message)
         self.slot_id = slot_id
+
+
+_FORMULA_MESSAGE = {
+    "macro": "this workbook still contains formulas, so it looks like the live Bloomberg_Macro_Data_Live.xlsx. "
+             "Refresh it at a Bloomberg terminal, then upload a values copy saved as "
+             "Bloomberg_Macro_Data_Values_<yyyy-mm-dd>.xlsx (see How to get it).",
+    "pmis": "this workbook still contains formulas, so it looks like the live PMIs.xlsx. "
+            "Refresh it at a Bloomberg terminal, then upload a values copy saved as "
+            "PMIs_Values_<yyyy-mm-dd>.xlsx (see How to get it).",
+}
 
 
 @dataclass(frozen=True)
@@ -279,10 +289,7 @@ def _reject_formulas(slot: Slot, content: bytes) -> None:
     except Exception:  # a sheet whose XML is damaged is as unusable as a file that is not a workbook
         raise _not_xlsx(slot) from None
     if found:
-        raise MacroInputError(
-            slot.id, f"{slot.label}: this workbook still contains formulas, so it looks like the live Bloomberg sheet. "
-                     "Open it at the terminal, let it refresh, then save a values copy (copy each sheet, "
-                     "Paste Special > Values) and upload that.")
+        raise MacroInputError(slot.id, f"{slot.label}: {_FORMULA_MESSAGE[slot.id]}")
 
 
 def _parse_macro(slot: Slot, book: pd.ExcelFile, content: bytes) -> ParsedSlot:
@@ -306,6 +313,7 @@ def _parse_macro(slot: Slot, book: pd.ExcelFile, content: bytes) -> ParsedSlot:
 
 
 def _parse_pmis(slot: Slot, book: pd.ExcelFile, content: bytes) -> ParsedSlot:
+    _reject_formulas(slot, content)
     sheets = ["All PMIs", "All Services PMIs"]
     _require_sheets(slot, book, sheets)
     frames = _read(slot, book, sheet_name=sheets)

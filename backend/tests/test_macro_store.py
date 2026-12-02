@@ -372,8 +372,8 @@ def test_a_slot_locked_during_the_parse_is_refused_at_the_insert(db_mode, templa
 
 def test_an_empty_filename_falls_back_to_the_slots_conventional_name(db_mode, template):
     status = store_upload(SLOT, "dir/", template, "Ada", T)
-    assert status.versions[0].filename == "PMIs.xlsx"
-    assert store_upload(SLOT, "", _variant(template, 1), "Ada", T + M).versions[0].filename == "PMIs.xlsx"
+    assert status.versions[0].filename == "PMIs_Values.xlsx"
+    assert store_upload(SLOT, "", _variant(template, 1), "Ada", T + M).versions[0].filename == "PMIs_Values.xlsx"
 
 
 def test_live_versions_skip_reverted_rows_and_slots_without_a_live_version(db_mode, template):

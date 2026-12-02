@@ -16,7 +16,7 @@ describe('macro slot instructions', () => {
 
   it('preserves the values-copy and FactSet refresh details', () => {
     expect(SLOT_INSTRUCTIONS.macro.steps[1]).toBe(
-      'Make a values copy: on each tab, select all, Copy, then Paste Special > Values.',
+      "File > Save As Bloomberg_Macro_Data_Values_<yyyy-mm-dd>.xlsx, with today's date, in 1_terminal/saved pulls. The live file stays untouched for next week.",
     )
     expect(SLOT_INSTRUCTIONS.factset.steps[1]).toContain('#Calc')
   })

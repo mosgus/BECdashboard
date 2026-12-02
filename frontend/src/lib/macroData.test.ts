@@ -134,7 +134,7 @@ describe('buildStatusText', () => {
 
   it('counts the files still missing', () => {
     expect(buildStatusText(status({ slots_filled: 2, serving: 'snapshot_file', snapshot_built_at: null }), UTC)).toBe(
-      '2 of 3 files uploaded. The page shows the 30 Nov snapshot until all 3 are in.',
+      '2 of 3 files uploaded. The page shows the 2 Dec snapshot until all 3 are in.',
     )
   })
 

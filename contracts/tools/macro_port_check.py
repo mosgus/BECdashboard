@@ -1,7 +1,8 @@
 """Checks the backend port of the scorecard project against the committed Macro snapshot.
 
-Repointed 2026-12-02 (audit of 0217) to the coworker's reissued `Market Scorecards` project, 3 input slots,
-today = 2026-11-30. The older 11-09 notes below are history; the 11-09 project folder no longer exists.
+Repointed 2026-12-02 (audits of 0217, then 0219) to the coworker's `Market Scorecards 2` reissue: 3 input slots,
+today = 2026-12-02. Without his prices_cache.pkl, `full` differs only in Price Breadth and its dependents (composite,
+quadrant market score, pxbr chart, and composite-sorted row order). The older 11-09 notes below are history; the 11-09 project folder no longer exists.
 
 Written by the planner on 2026-11-25 for contracts 0199 (inputs + economic scorecard) and 0200
 (equity scorecard, quadrant, charts, build_snapshot).
@@ -40,15 +41,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "backend"))
 
-PROJECT = ROOT / "reference files" / "new integration" / "Market Scorecards"  # coworker's 2026-11-30 reissue
+PROJECT = ROOT / "reference files" / "new integration" / "Market Scorecards 2"  # coworker's 2026-12-02 reissue
 INPUTS = {
     "factset": PROJECT / "1_terminal" / "FactSet_CY_Pull.xlsx",
-    "macro": PROJECT / "1_terminal" / "saved pulls" / "Bloomberg_Macro_Data_Live_2026-11-30.xlsx",
-    "pmis": PROJECT / "1_terminal" / "PMIs.xlsx",
+    "macro": PROJECT / "1_terminal" / "saved pulls" / "Bloomberg_Macro_Data_Values_2026-12-02.xlsx",
+    "pmis": PROJECT / "1_terminal" / "saved pulls" / "PMIs_Values_2026-12.xlsx",
 }
 PRICES = PROJECT / "code" / "scorecard" / "prices_cache.pkl"  # not in the 2026-11-30 drop; ask the coworker
 SNAPSHOT = ROOT / "backend" / "hard_data" / "macro_scorecard.json"
-TODAY = date(2026, 11, 30)
+TODAY = date(2026, 12, 2)
 MAX_DIFFS_SHOWN = 25
 
 

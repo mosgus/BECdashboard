@@ -44,7 +44,7 @@ def _rejection(slot_id: str, content: bytes) -> MacroInputError:
 
 def test_there_are_three_slots_in_contract_order():
     assert SLOT_IDS == ["factset", "macro", "pmis"]
-    assert [slot.filename for slot in SLOTS] == ["FactSet_CY_Pull.xlsx", "Bloomberg_Macro_Data.xlsx", "PMIs.xlsx"]
+    assert [slot.filename for slot in SLOTS] == ["FactSet_CY_Pull.xlsx", "Bloomberg_Macro_Data_Values.xlsx", "PMIs_Values.xlsx"]
     assert [slot.market for slot in SLOTS] == [None, None, None]
 
 
@@ -393,9 +393,24 @@ def test_the_live_macro_workbook_is_refused_for_its_formulas(templates):
     message = str(_rejection("macro", _edit(templates["macro"], live)))
 
     assert message == (
-        "Bloomberg macro series: this workbook still contains formulas, so it looks like the live Bloomberg sheet. "
-        "Open it at the terminal, let it refresh, then save a values copy (copy each sheet, Paste Special > Values) "
-        "and upload that.")
+        "Bloomberg macro series: this workbook still contains formulas, so it looks like the live Bloomberg_Macro_Data_Live.xlsx. "
+        "Refresh it at a Bloomberg terminal, then upload a values copy saved as "
+        "Bloomberg_Macro_Data_Values_<yyyy-mm-dd>.xlsx (see How to get it).")
+
+
+def test_the_live_pmis_workbook_is_refused_for_its_formulas(templates):
+    assert parse_slot("pmis", templates["pmis"]).slot_id == "pmis"
+
+    def live(wb):
+        ws = wb["All PMIs"]
+        ws["B2"] = '=BDH("X","PX_LAST")'
+
+    message = str(_rejection("pmis", _edit(templates["pmis"], live)))
+
+    assert message == (
+        "S&P Global PMIs: this workbook still contains formulas, so it looks like the live PMIs.xlsx. "
+        "Refresh it at a Bloomberg terminal, then upload a values copy saved as "
+        "PMIs_Values_<yyyy-mm-dd>.xlsx (see How to get it).")
 
 
 def test_a_text_cell_that_merely_contains_an_equals_sign_is_not_a_formula(templates):

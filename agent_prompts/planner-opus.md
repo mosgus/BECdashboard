@@ -116,7 +116,11 @@ Run this check over every criterion you write, out loud, before issuing the cont
    1e-13. But one optimizer's *input* was computed from the rewritten function, and SLSQP stops at
    ~1e-9, so its weights moved 1.2e-9 and correct work failed. Trace every compared output back
    through each solver it touches; the tolerance can be no tighter than that solver's own.
-9. **Could this criterion fail on correct work?** That is strictly worse than having no criterion —
+9. **When a contract changes a constant, a string or a name, grep the tests for the *old value itself*, and then read each
+   hit's test name.** Do not grep for guessed phrases, and do not judge a hit by its line alone. On 2026-12-02 this missed
+   three times in a row (0216, 0217 and 0219): `len(MISSING) == 5`, a date derived from a template, and a "fallback to the slot's
+   conventional name" test read as a plain upload name. Each cost a BLOCKED round trip.
+10. **Could this criterion fail on correct work?** That is strictly worse than having no criterion —
    it trains coders to argue with criteria. Worse, it invites a coder to change correct data to
    satisfy a wrong assertion.
 
