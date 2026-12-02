@@ -346,7 +346,7 @@ function DialogBody({ onClose, onSnapshotChanged }: Omit<MacroDataDialogProps, '
                   <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--color-muted)] mb-1">
                     {group.heading}
                   </h3>
-                  <div className="flex flex-col divide-y divide-brand-border border-y border-brand-border">
+                  <div className="flex flex-col divide-y divide-brand-border border-b border-brand-border">
                     {slots.map((slot) => (
                       <SlotRow
                         key={slot.id}
@@ -433,8 +433,8 @@ function SlotRow({ slot, state, onFiles, onRevert }: SlotRowProps): JSX.Element 
         disabled
           ? 'border-brand-border text-[var(--color-muted)] opacity-60 cursor-not-allowed'
           : dragOver
-            ? 'border-brand-primary bg-brand-border text-foreground cursor-pointer'
-            : 'border-brand-border text-[var(--color-muted)] hover:bg-brand-border hover:text-foreground cursor-pointer'
+            ? 'border-brand-primary bg-brand-primary text-white cursor-pointer'
+            : 'border-brand-primary bg-brand-primary/10 text-brand-primary hover:bg-brand-primary/20 cursor-pointer'
       }`}
     >
       {!locked && <UploadIcon />}

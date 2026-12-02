@@ -1457,6 +1457,12 @@ Weight-based portfolios keep the dilute-to-make-room form.
   read through their cached values by design, exactly as his code does.
 - **Data-dialog instructions** come from his Technical Guide §4 (0218). Since 0219 they come from his Quick Start, which settles the
   values-copy step that 0218 had inferred.
+- **Constituent prices: a CLI downloader first (2026-12-02, contract 0220).** After the first production upload, the live page showed Price
+  Breadth n/a for all 11 markets, because `macro_price_series` was empty. The coworker's `prices_cache.pkl` was unavailable, and it is only
+  his own Yahoo download anyway. So 0220 ports his `download_prices` as `python -m app.macro_price_download`. Gunnar runs it locally
+  against production; it takes the tickers from the live FactSet upload and writes all prices in one `store_series` call, so a rebuild
+  never sees partial prices. The in-app button, background job, resume and completion-started cooldown (decided 2026-11-09/11-25) remain
+  the next contract.
 - **Exact-match checks remain planner-run.** Price Breadth, and anything that depends on it, can only be compared if he supplies
   `code/scorecard/prices_cache.pkl`, which was not in the drop.
 - **Market Scorecards 2 (2026-12-02 reissue, adopted by contract 0219).** The scoring code is unchanged:
