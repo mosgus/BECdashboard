@@ -7,6 +7,7 @@ import { MacroFundamentals } from '../components/MacroFundamentals'
 import { MacroQuadrant } from '../components/MacroQuadrant'
 import { MacroScorecard } from '../components/MacroScorecard'
 import { Tooltip } from '../components/Tooltip'
+import { macroActivityStore } from '../lib/macroActivity'
 import { cachedLoader } from '../lib/macroStore'
 import '../styles/macro.css'
 
@@ -48,6 +49,9 @@ export function MacroPage(): JSX.Element {
       .then((data) => setState({ status: 'ready', data }))
       .catch(() => {})
   }, [])
+
+  // A price download and rebuild this page was watching has finished: pick up the new snapshot.
+  useEffect(() => macroActivityStore.onEnded(reloadScorecard), [reloadScorecard])
 
   // The snapshot carries licensed vendor data (FactSet, Bloomberg, S&P Global); the scorecard
   // project asks for the page to be kept out of search indexes at minimum.

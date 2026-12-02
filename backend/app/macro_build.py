@@ -230,6 +230,11 @@ def request_rebuild(key: str | None = None) -> None:
         _runner.start()
 
 
+def rebuild_running() -> bool:
+    with _STATE_LOCK:
+        return _running
+
+
 def _main() -> int:
     if not is_enabled():
         print("no database")

@@ -112,3 +112,14 @@ def no_ff3_refresh(monkeypatch):
     job_runs row, and some tests count job_runs rows. test_ff3.py calls app.ff3.run_ff3_refresh_if_due
     directly, so replacing the name imported into the router does not affect it."""
     monkeypatch.setattr("app.routers.universe.run_ff3_refresh_if_due", lambda *args, **kwargs: None)
+
+
+@pytest.fixture(autouse=True)
+def no_macro_price_job(monkeypatch):
+    """No test may start the real price-download job (a subprocess that would reach Yahoo). Tests that
+    exercise the job override _spawn themselves."""
+    spawned: list = []
+    monkeypatch.setattr("app.macro_price_job._spawn", lambda target: spawned.append(target))
+    monkeypatch.setattr("app.macro_price_job._running", False)
+    monkeypatch.setattr("app.macro_price_job._pending", False)
+    return spawned

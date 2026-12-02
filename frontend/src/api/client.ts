@@ -942,6 +942,23 @@ export interface MacroBuild {
   error: string | null
 }
 
+export interface MacroPriceJob {
+  state: 'idle' | 'running' | 'interrupted' | 'failed'
+  phase: 'downloading' | 'retrying' | null
+  chunk: number | null
+  chunks: number | null
+  started_at: string | null
+  finished_at: string | null
+  error: string | null
+  requested_by: string | null
+  next_manual_at: string | null
+}
+
+export interface MacroActivity {
+  prices: MacroPriceJob
+  rebuild_running: boolean
+}
+
 export interface MacroDataStatus {
   slots: MacroSlot[]
   slots_filled: number
@@ -949,6 +966,7 @@ export interface MacroDataStatus {
   snapshot_built_at: string | null
   last_build: MacroBuild | null
   prices: { tickers: number; newest_fetched_at: string | null }
+  price_job: MacroPriceJob
 }
 
 export class MacroUploadError extends ApiError {
@@ -1006,6 +1024,26 @@ export async function uploadMacroSlot(slotId: string, file: File, uploadedBy: st
 export async function revertMacroSlot(slotId: string, revertedBy: string): Promise<MacroSlot> {
   const query = new URLSearchParams({ reverted_by: revertedBy })
   return request<MacroSlot>(`/macro/slots/${encodeURIComponent(slotId)}/revert?${query}`, { method: 'POST' })
+}
+
+export async function getMacroActivity(): Promise<MacroActivity> {
+  return request<MacroActivity>('/macro/activity')
+}
+
+/** Never retried (a POST). A 409 means a download is already running; a 429 carries `unlocksAt`. */
+export async function startMacroPriceDownload(requestedBy: string): Promise<MacroActivity> {
+  const baseUrl = import.meta.env.VITE_API_URL
+  if (!baseUrl) {
+    throw new Error('VITE_API_URL environment variable is not set')
+  }
+  const query = new URLSearchParams({ requested_by: requestedBy })
+  const response = await fetch(`${baseUrl}/macro/prices/download?${query}`, { method: 'POST' })
+  const text = await response.text()
+  if (!response.ok) {
+    const message = extractDetail(text) ?? `The download could not be started (status ${response.status}).`
+    throw new MacroUploadError(response.status, message, response.status === 429 ? unlocksAtOf(text) : null)
+  }
+  return JSON.parse(text) as MacroActivity
 }
 
 export function macroTemplateUrl(slotId: string): string {

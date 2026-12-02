@@ -33,6 +33,17 @@ function status(overrides: Partial<MacroDataStatus>): MacroDataStatus {
     snapshot_built_at: '2026-11-25T14:30:00Z',
     last_build: null,
     prices: { tickers: 0, newest_fetched_at: null },
+    price_job: {
+      state: 'idle',
+      phase: null,
+      chunk: null,
+      chunks: null,
+      started_at: null,
+      finished_at: null,
+      error: null,
+      requested_by: null,
+      next_manual_at: null,
+    },
     ...overrides,
   }
 }

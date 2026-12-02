@@ -1463,6 +1463,18 @@ Weight-based portfolios keep the dilute-to-make-room form.
   against production; it takes the tickers from the live FactSet upload and writes all prices in one `store_series` call, so a rebuild
   never sees partial prices. The in-app button, background job, resume and completion-started cooldown (decided 2026-11-09/11-25) remain
   the next contract.
+- **In-app price job (Gunnar, 2026-12-02; contracts 0221 backend, 0222 frontend).** Three decisions:
+  - **Trigger:** automatic after every FactSet pull upload or revert, plus a manual "Download prices" button.
+  - **Interruptions:** an interrupted run is marked failed and can be retried at once. There is no resume and no staging table, because prices are
+    still written once at the end. A Render deploy, or a sleep after 15 minutes with no visitors, kills the subprocess.
+  - **Cooldown:** 24 h after a *successful* run, for the manual button only. Uploads never wait.
+  - The job runs 0220's CLI as a subprocess. Its progress is read from the CLI's `chunk i/n` lines, and it requests a rebuild after success.
+  - `GET /macro/activity` reports the download (state, phase, chunk) and whether a rebuild is running.
+  - A global header indicator polls it like the universe `SweepIndicator`, showing "Downloading Macro prices (7/18)" and then
+    "Rebuilding Macro scorecard". *Why:* after Gunnar's first CLI run the page silently served the old snapshot for the
+    ~2 minutes the rebuild took, and nothing said so.
+  - **Test safety:** a conftest autouse fixture keeps every test from spawning the real download, because a subprocess escapes the
+    socket block.
 - **Exact-match checks remain planner-run.** Price Breadth, and anything that depends on it, can only be compared if he supplies
   `code/scorecard/prices_cache.pkl`, which was not in the drop.
 - **Market Scorecards 2 (2026-12-02 reissue, adopted by contract 0219).** The scoring code is unchanged:

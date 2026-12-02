@@ -20,7 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import DBAPIError, OperationalError, ProgrammingError
 from starlette.concurrency import run_in_threadpool
 
-from app import macro_store
+from app import macro_price_job, macro_store
 from app.db import is_enabled, session
 from app.macro_build import (
     current_inputs_key,
@@ -32,7 +32,16 @@ from app.macro_build import (
 from app.macro_inputs import SLOTS, MacroInputError, template_workbook
 from app.macro_prices import price_coverage
 from app.models import MacroSnapshot
-from app.schemas import MacroBuild, MacroDataStatus, MacroGate, MacroPrices, MacroSlot, MacroVersion
+from app.schemas import (
+    MacroActivity,
+    MacroBuild,
+    MacroDataStatus,
+    MacroGate,
+    MacroPriceJob,
+    MacroPrices,
+    MacroSlot,
+    MacroVersion,
+)
 
 router = APIRouter(prefix="/macro", tags=["macro"])
 
@@ -180,12 +189,50 @@ def get_data_status() -> MacroDataStatus:
         serving="uploads" if built_at is not None else "snapshot_file",
         snapshot_built_at=built_at,
         last_build=None if build is None else MacroBuild(**asdict(build)),
-        prices=MacroPrices(tickers=prices.tickers, newest_fetched_at=prices.newest_fetched_at))
+        prices=MacroPrices(tickers=prices.tickers, newest_fetched_at=prices.newest_fetched_at),
+        price_job=MacroPriceJob(**macro_price_job.price_job_status()))
+
+
+def _request_price_download(signed_by: str) -> None:
+    """The automatic download after a FactSet upload or revert. The upload or revert is already stored, so a
+    failure to start the job is logged, never turned into an error response for it."""
+    try:
+        macro_price_job.request_download(macro_store._clean_signature(signed_by), manual=False)
+    except Exception:
+        logger.exception("app.routers.macro: could not start the price download")
+
+
+@router.get("/activity", response_model=MacroActivity)
+def get_activity() -> MacroActivity:
+    """What is running, for the global indicator: cheap, and never an error without a database."""
+    if not is_enabled():
+        return MacroActivity(prices=MacroPriceJob(
+            state="idle", phase=None, chunk=None, chunks=None, started_at=None, finished_at=None, error=None,
+            requested_by=None, next_manual_at=None), rebuild_running=False)
+    return MacroActivity(**macro_price_job.activity())
+
+
+@router.post("/prices/download", response_model=MacroActivity, status_code=202)
+def download_prices(requested_by: str) -> MacroActivity:
+    _require_database()
+    try:
+        name = macro_store._clean_signature(requested_by)
+        macro_price_job.request_download(name, manual=True, now=_now())
+    except macro_store.InvalidSignature as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except macro_price_job.PriceJobRunning:
+        raise HTTPException(status_code=409, detail={"message": "A price download is already running."})
+    except macro_price_job.PriceJobCooldown as exc:
+        raise HTTPException(
+            status_code=429, detail={"message": str(exc), "unlocks_at": exc.unlocks_at.isoformat()})
+    return MacroActivity(**macro_price_job.activity(_now()))
 
 
 def _store_and_rebuild(slot_id: str, filename: str, content: bytes, uploaded_by: str, now: datetime) -> MacroSlot:
     status = macro_store.store_upload(slot_id, filename, content, uploaded_by, now)
     _rebuild_if_complete()
+    if slot_id == "factset":  # new holdings, so new prices
+        _request_price_download(uploaded_by)
     return _slot_out(status)
 
 
@@ -225,6 +272,8 @@ def revert_slot(slot_id: str, reverted_by: str) -> MacroSlot:
     except macro_store.NothingToRevert as exc:
         raise HTTPException(status_code=409, detail=str(exc))
     _rebuild_if_complete()
+    if slot_id == "factset":
+        _request_price_download(reverted_by)
     return _slot_out(status)
 
 

@@ -4,6 +4,7 @@ market_cap, beta, and forward_pe (measured across SPY, QQQ, VTI), and a non-opti
 here would make an ETF unreturnable."""
 
 from datetime import date, datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -875,6 +876,23 @@ class MacroPrices(BaseModel):
     newest_fetched_at: datetime | None
 
 
+class MacroPriceJob(BaseModel):
+    state: Literal["idle", "running", "interrupted", "failed"]
+    phase: Literal["downloading", "retrying"] | None
+    chunk: int | None
+    chunks: int | None
+    started_at: datetime | None
+    finished_at: datetime | None
+    error: str | None
+    requested_by: str | None
+    next_manual_at: datetime | None  # when the manual download unlocks; None when it is allowed now
+
+
+class MacroActivity(BaseModel):
+    prices: MacroPriceJob
+    rebuild_running: bool  # a Macro scorecard rebuild is in progress
+
+
 class MacroDataStatus(BaseModel):
     slots: list[MacroSlot]  # SLOTS order
     slots_filled: int  # slots with a live version
@@ -882,3 +900,4 @@ class MacroDataStatus(BaseModel):
     snapshot_built_at: datetime | None
     last_build: MacroBuild | None
     prices: MacroPrices
+    price_job: MacroPriceJob

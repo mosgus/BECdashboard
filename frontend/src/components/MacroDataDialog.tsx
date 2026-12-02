@@ -7,6 +7,7 @@ import {
   macroTemplateUrl,
   macroTemplatesZipUrl,
   revertMacroSlot,
+  startMacroPriceDownload,
   uploadMacroSlot,
 } from '../api/client'
 import type { MacroDataStatus, MacroSlot } from '../api/client'
@@ -20,6 +21,7 @@ import {
   revertText,
   signoffText,
 } from '../lib/macroData'
+import { macroActivityStore, priceJobText } from '../lib/macroActivity'
 import { INSTRUCTIONS_OVERVIEW, SLOT_INSTRUCTIONS } from '../lib/macroInstructions'
 import { DownloadIcon } from './DownloadIcon'
 import { Tooltip } from './Tooltip'
@@ -113,6 +115,8 @@ function DialogBody({ onClose, onSnapshotChanged }: Omit<MacroDataDialogProps, '
   const [loadError, setLoadError] = useState<{ unavailable: boolean; message: string } | null>(null)
   const [name, setName] = useState(readSavedName)
   const [rows, setRows] = useState<Record<string, RowState>>({})
+  const [priceBusy, setPriceBusy] = useState(false)
+  const [priceError, setPriceError] = useState<string | null>(null)
 
   const onSnapshotChangedRef = useRef(onSnapshotChanged)
   const seenBuiltAt = useRef<string | null | undefined>(undefined)
@@ -220,6 +224,8 @@ function DialogBody({ onClose, onSnapshotChanged }: Omit<MacroDataDialogProps, '
       if (err instanceof MacroUploadError && err.status === 429) void refresh()
       return
     }
+    // A FactSet upload starts the price download on the server; the header should show it at once.
+    macroActivityStore.check()
     if (!mounted.current) return
     showSaved(slot.id)
     await refresh()
@@ -238,8 +244,29 @@ function DialogBody({ onClose, onSnapshotChanged }: Omit<MacroDataDialogProps, '
       void refresh()
       return
     }
+    macroActivityStore.check()
     if (!mounted.current) return
     setRow(slot.id, IDLE)
+    await refresh()
+  }
+
+  async function handleDownloadPrices(): Promise<void> {
+    const signer = name.trim()
+    if (signer === '') return setPriceError(NAME_REQUIRED)
+    setPriceBusy(true)
+    setPriceError(null)
+    try {
+      await startMacroPriceDownload(signer)
+    } catch (err: unknown) {
+      if (!mounted.current) return
+      setPriceBusy(false)
+      setPriceError(err instanceof Error ? err.message : 'The download could not be started.')
+      if (err instanceof MacroUploadError) void refresh()
+      return
+    }
+    macroActivityStore.check()
+    if (!mounted.current) return
+    setPriceBusy(false)
     await refresh()
   }
 
@@ -360,6 +387,45 @@ function DialogBody({ onClose, onSnapshotChanged }: Omit<MacroDataDialogProps, '
                 </section>
               )
             })}
+
+            <section className="mb-4">
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--color-muted)] mb-1">
+                Constituent prices · Yahoo Finance
+              </h3>
+              <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-3 py-3 border-y border-brand-border">
+                <div className="min-w-0">
+                  <p className="text-xs text-[var(--color-muted)]">
+                    {data.prices.tickers > 0 && data.prices.newest_fetched_at !== null
+                      ? `${data.prices.tickers.toLocaleString('en-US')} stocks · downloaded ${formatDateTime(data.prices.newest_fetched_at)}`
+                      : 'No prices downloaded yet. Price Breadth shows n/a until they are.'}
+                  </p>
+                  <p
+                    className={`text-xs ${data.price_job.state === 'failed' || data.price_job.state === 'interrupted' ? 'text-brand-negative' : 'text-[var(--color-muted)]'}`}
+                  >
+                    {priceJobText(data.price_job, new Date())}
+                  </p>
+                  {priceError !== null && (
+                    <p role="alert" className="text-xs text-brand-negative mt-1">
+                      {priceError}
+                    </p>
+                  )}
+                </div>
+                <Tooltip label="Download fresh closing prices for every ETF holding from Yahoo (about 8 minutes). Signed with your name above.">
+                  <button
+                    type="button"
+                    disabled={
+                      priceBusy ||
+                      data.price_job.state === 'running' ||
+                      (data.price_job.next_manual_at !== null && new Date(data.price_job.next_manual_at) > new Date())
+                    }
+                    onClick={() => void handleDownloadPrices()}
+                    className={SMALL_BUTTON}
+                  >
+                    Download prices
+                  </button>
+                </Tooltip>
+              </div>
+            </section>
           </>
         )}
       </div>
