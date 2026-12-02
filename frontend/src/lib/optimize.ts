@@ -277,6 +277,37 @@ export function boundsNote(settings: OptimizeSettings, cashAfterPct: number): st
   return `Min and Max weight are shares of the whole portfolio. With ${cashAfterPct.toFixed(1)}% in cash, the optimizer applies them to the invested money as ${parts.join(' and ')}.`
 }
 
+/** A plain-language explanation when Min or Max weight cannot be met at this cash level, or null when they can.
+ *  Mirrors optimize_run.py's two infeasibility checks, in whole-portfolio terms (contract 0215). */
+export function boundsProblem(settings: OptimizeSettings, cashWeightPct: number, cashAfterPct: number, holdings: number): string | null {
+  const equity = 100 - cashAfterPct
+  const min = settings.minWeightPct
+  const max = settings.maxWeightPct
+  const n = holdings
+  if (n < 1 || !(equity > 0)) return null
+  if (!settings.allowShort && min > 0 && min * n > equity + 1e-6) {
+    const maxMin = Math.floor(equity / n + 1e-9)
+    let fix = maxMin === 0 ? 'Set Min weight to 0%' : `Set Min weight to ${maxMin}% or less`
+    if (min * n < 100 && cashWeightPct > 0) {
+      const deploy = Math.ceil((1 - (100 - min * n) / cashWeightPct) * 100 / 5 - 1e-9) * 5
+      fix += `, or deploy at least ${deploy}% of the cash`
+    }
+    const middle = min * n >= 100 ? 'more than the whole portfolio' : `but only ${equity.toFixed(1)}% is invested`
+    return `These minimum weights are not mathematically possible: ${n} holdings × ${min}% = ${min * n}% of the portfolio, ${middle}. ${fix}.`
+  }
+  if (max < 100 && max * n < equity - 1e-6) {
+    const needed = Math.ceil(equity / n / 5 - 1e-9) * 5
+    return `These maximum weights are not mathematically possible: ${n} holdings × ${max}% = ${max * n}% of the portfolio, but ${equity.toFixed(1)}% is invested and has to be allocated. Set Max weight to ${needed}% or more.`
+  }
+  return null
+}
+
+/** The message to show for a failed run. */
+export function optimizeErrorMessage(message: string, problem: string | null): string {
+  if (problem !== null && (message.startsWith('min_weight (') || message.startsWith('max_weight (')) && !message.includes('after pinning')) return problem
+  return message
+}
+
 /** `cashAfterPct` turns Min/Max weight from whole-portfolio shares into invested-money limits (contract 0214).
  *  Omitted, the limits are sent as typed. */
 export function buildOptimizeRequest(portfolio: Portfolio, settings: OptimizeSettings, basis?: TradeBasis, cashAfterPct?: number): OptimizeRequest {

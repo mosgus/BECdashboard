@@ -1,4 +1,4 @@
-"""Stored uploads for the Macro scorecard's 15 input slots (contract 0202).
+"""Stored uploads for the Macro scorecard's 3 input slots (contract 0202).
 
 Each validated upload is kept as a signed version of its slot. Anyone can upload; the typed name is
 attribution, not identity. An upload made while the slot is unlocked opens a correction window at `T`:
@@ -27,7 +27,7 @@ from app.models import MacroUpload
 UPLOAD_WINDOW = timedelta(hours=1)
 UPLOAD_LOCK = timedelta(hours=24)
 VERSIONS_KEPT = 5
-MAX_UPLOAD_BYTES = 20 * 1024 * 1024  # the largest real file, CY1, is 4.1 MB
+MAX_UPLOAD_BYTES = 20 * 1024 * 1024  # the largest real file, the FactSet pull, is a few MB
 MAX_SIGNATURE_LENGTH = 60
 _MAX_FILENAME_LENGTH = 200
 

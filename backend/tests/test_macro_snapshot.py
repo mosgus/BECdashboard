@@ -46,7 +46,7 @@ def test_equity_cards(snapshot):
         assert all(len(row["cells"]) == 6 for row in card["rows"])
         assert all(row["composite"] is False for row in card["rows"])
         assert all(cell["color"] in {"g", "y", "r", "na"} for row in card["rows"] for cell in row["cells"])
-        assert card["subtitle"].endswith("|  as of 30 Oct 2026")
+        assert card["subtitle"].endswith("|  as of 02 Nov 2026")
     assert snapshot["groups"][0]["equity"]["title"] == "Developed Market Equity Scorecard"
     assert snapshot["groups"][1]["econ"]["subtitle"].endswith("|  as of 09 Nov 2026")
 

@@ -1,5 +1,8 @@
 """Checks the backend port of the scorecard project against the committed Macro snapshot.
 
+Repointed 2026-12-02 (audit of 0217) to the coworker's reissued `Market Scorecards` project, 3 input slots,
+today = 2026-11-30. The older 11-09 notes below are history; the 11-09 project folder no longer exists.
+
 Written by the planner on 2026-11-25 for contracts 0199 (inputs + economic scorecard) and 0200
 (equity scorecard, quadrant, charts, build_snapshot).
 
@@ -37,18 +40,22 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "backend"))
 
-PROJECT = ROOT / "reference files" / "new integration" / "Scorecard_Project_2026-11-09"
-DATA = PROJECT / "data"
-PRICES = PROJECT / "prices_cache.pkl"
+PROJECT = ROOT / "reference files" / "new integration" / "Market Scorecards"  # coworker's 2026-11-30 reissue
+INPUTS = {
+    "factset": PROJECT / "1_terminal" / "FactSet_CY_Pull.xlsx",
+    "macro": PROJECT / "1_terminal" / "saved pulls" / "Bloomberg_Macro_Data_Live_2026-11-30.xlsx",
+    "pmis": PROJECT / "1_terminal" / "PMIs.xlsx",
+}
+PRICES = PROJECT / "code" / "scorecard" / "prices_cache.pkl"  # not in the 2026-11-30 drop; ask the coworker
 SNAPSHOT = ROOT / "backend" / "hard_data" / "macro_scorecard.json"
-TODAY = date(2026, 11, 9)
+TODAY = date(2026, 11, 30)
 MAX_DIFFS_SHOWN = 25
 
 
 def load_files() -> dict[str, bytes]:
     from app.macro_inputs import SLOTS
 
-    return {slot.id: (DATA / slot.filename).read_bytes() for slot in SLOTS}
+    return {slot.id: INPUTS[slot.id].read_bytes() for slot in SLOTS}
 
 
 def as_json(value):
@@ -133,7 +140,12 @@ def check_full() -> int:
 
     snapshot = json.loads(SNAPSHOT.read_text(encoding="utf-8"))
     snapshot.pop("generated_at")
-    prices = pickle.loads(PRICES.read_bytes())["prices"]  # the planner's own local cache file, not uploaded data
+    if PRICES.exists():
+        prices = pickle.loads(PRICES.read_bytes())["prices"]  # the planner's own local cache file, not uploaded data
+    else:  # without his price cache, Price Breadth and everything built on it (composite, quadrant, pxbr) will differ
+        import pandas as pd
+        print(f"NOTE: {PRICES} missing - Price Breadth and its dependents cannot match")
+        prices = pd.DataFrame(index=pd.DatetimeIndex([], name="Date"))
     files = load_files()
     started = time.perf_counter()
     built = build_snapshot(parse_inputs(files), prices, TODAY)

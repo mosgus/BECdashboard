@@ -39,7 +39,7 @@ def test_every_country_has_every_row_and_the_lei_average(econ):
 
 
 def test_known_missing_series_are_blank_with_their_reason(econ):
-    assert len(MISSING) == 5
+    assert len(MISSING) == 4
     for (key, row), reason in MISSING.items():
         assert econ[key][row]["color"] is None
         assert econ[key][row]["missing"] == reason
@@ -95,7 +95,7 @@ def test_card_strings_are_final_text_not_html(econ):
         strings += [cell["tip"] for row in card["rows"] for cell in row["cells"]]
         assert not any("&amp;" in s or "&#x27;" in s or "<br>" in s for s in strings)
     japan_retail = econ_card(econ, "DM", "09 Nov 2026")["rows"][5]["cells"][-1]["tip"]
-    assert japan_retail.endswith("| department stores & supermarkets only")
+    assert japan_retail.endswith("| METI commercial sales YoY (NSA)")
 
 
 @pytest.mark.parametrize("pct, expected", [

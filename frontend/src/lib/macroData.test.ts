@@ -28,7 +28,7 @@ const version: MacroVersion = {
 function status(overrides: Partial<MacroDataStatus>): MacroDataStatus {
   return {
     slots: [],
-    slots_filled: 15,
+    slots_filled: 3,
     serving: 'uploads',
     snapshot_built_at: '2026-11-25T14:30:00Z',
     last_build: null,
@@ -126,15 +126,15 @@ describe('buildStatusText', () => {
     error: 'ValueError: Out of range float values are not JSON compliant',
   }
 
-  it('reports a failed rebuild first, even with all 15 files in', () => {
-    expect(buildStatusText(status({ slots_filled: 15, last_build: failure }), UTC)).toBe(
+  it('reports a failed rebuild first, even with all 3 files in', () => {
+    expect(buildStatusText(status({ slots_filled: 3, last_build: failure }), UTC)).toBe(
       'The last rebuild failed (25/11/26 13:05): ValueError: Out of range float values are not JSON compliant. The page still shows the previous data.',
     )
   })
 
   it('counts the files still missing', () => {
-    expect(buildStatusText(status({ slots_filled: 7, serving: 'snapshot_file', snapshot_built_at: null }), UTC)).toBe(
-      '7 of 15 files uploaded. The page shows the 9 Nov snapshot until all 15 are in.',
+    expect(buildStatusText(status({ slots_filled: 2, serving: 'snapshot_file', snapshot_built_at: null }), UTC)).toBe(
+      '2 of 3 files uploaded. The page shows the 30 Nov snapshot until all 3 are in.',
     )
   })
 
@@ -142,9 +142,9 @@ describe('buildStatusText', () => {
     expect(buildStatusText(status({}), UTC)).toBe('Page built from the uploaded files on 25/11/26 14:30.')
   })
 
-  it('says a rebuild is on its way once all 15 are in', () => {
+  it('says a rebuild is on its way once all 3 are in', () => {
     expect(buildStatusText(status({ serving: 'snapshot_file', snapshot_built_at: null }), UTC)).toBe(
-      'All 15 files uploaded. The page will rebuild shortly.',
+      'All 3 files uploaded. The page will rebuild shortly.',
     )
   })
 

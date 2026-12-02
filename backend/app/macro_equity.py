@@ -8,8 +8,8 @@ Each metric is scored against ABSOLUTE thresholds (so a column can be all green,
   Macro Score                  LEI Average from the Economic Scorecard (see macro_econ.py)
   Price Momentum               mean of 3M / 6M / 12M % change in the index price implied by fwd EPS x PE
   Price Breadth                % of constituents above their 200d moving average
-  Earnings Revisions Momentum  mean % change in fwd EPS over 4w and 13w, across CY1 and CY2
-  Earnings Breadth             (cos revised up - down) / all cos, 4w average, across CY1 and CY2
+  Earnings Revisions Momentum  mean % change in fwd EPS over 4w and 13w per year, CY1/CY2 blended toward the next 12 months
+  Earnings Breadth             (cos revised up - down) / all cos, 1-month window, CY1/CY2 blended toward the next 12 months
   Overall Composite            weighted mean of the five metric points (Macro Score 40%, other 4 15% each,
                                 reweighted over the metrics a market has); green >= +0.4, red <= -0.4
 
@@ -25,8 +25,8 @@ contracts/tools/macro_port_check.py). What changed: the loaders read the frames 
 (app.macro_inputs) instead of a file path, constituent prices and the economic scorecard are parameters,
 and thresholds are always pooled across the group.
 
-Data: the CY1 / CY2 estimate workbooks (one tab per ETF, e.g. 'EWC-USA'), the constituents workbooks
-(holdings, for price breadth) and constituent prices (a frame with one column per Yahoo symbol).
+Data: the one FactSet pull (a tab per ETF, e.g. 'EWC-US', carrying both its weekly CY1 / CY2 estimate history and
+its current holdings, for price breadth) and constituent prices (a frame with one column per Yahoo symbol).
 """
 
 import numpy as np
@@ -41,7 +41,7 @@ from app.macro_inputs import MARKETS, MacroInputs, yahoo_ticker
 
 def load_estimates(inputs: MacroInputs, key: str, cy: str) -> pd.DataFrame:
     df = getattr(inputs, cy.lower())[MARKETS[key][1]].copy()
-    df["Date"] = pd.to_datetime(df["Date"], format="%d %b '%y", errors="coerce")
+    df["Date"] = pd.to_datetime(df["Date"], errors="coerce")
     num = df.columns.drop("Date")
     df[num] = df[num].apply(pd.to_numeric, errors="coerce")   # FactSet writes '-' for holidays / pre-inception
     df = df.dropna(subset=["Date", "EPS"])
@@ -56,8 +56,7 @@ def load_estimates(inputs: MacroInputs, key: str, cy: str) -> pd.DataFrame:
 
 
 def load_constituents(inputs: MacroInputs, key: str) -> list[str]:
-    c = inputs.constituents[key].iloc[1:]
-    return sorted({t for t in map(yahoo_ticker, c.iloc[:, 2]) if t})
+    return sorted({t for t in map(yahoo_ticker, inputs.constituents[key]["ticker"]) if t})
 
 # --------------------------------------------------------------------------- metrics
 
@@ -95,23 +94,43 @@ def eps_change(cy1: pd.DataFrame, cy2: pd.DataFrame, n: int) -> tuple[pd.Series,
     return same1.where(span == 0, cross.where(span == 1)), same2.where(span == 0)
 
 
+def cy1_weight(cy1: pd.DataFrame, cy2: pd.DataFrame) -> pd.Series:
+    """Weight on CY1 so CY1 / CY2 blend to the next 12 months: the share of CY1's year still ahead. CY1 is last
+    year until the March rollover (detected in the data; Mar 15 if none), so the weight is 0 from Jan 1 to the
+    roll, ~0.8 right after it and ~0.1 in late November."""
+    r = rollovers(cy1, cy2)
+    roll = {d.year: d for d in r[r == 1].index}
+    yr = [d.year if d >= roll.get(d.year, pd.Timestamp(f"{d.year}-03-15")) else d.year - 1 for d in cy1.index]
+    end = pd.to_datetime([f"{y}-12-31" for y in yr])
+    return pd.Series(np.clip((end - cy1.index).days / 365, 0, 1), index=cy1.index)
+
+
+def _blend(a: pd.Series, b: pd.Series, w1: pd.Series) -> pd.Series:
+    """w1 * CY1 + (1 - w1) * CY2; where one side is missing, the other alone."""
+    return (w1 * a + (1 - w1) * b).fillna(a.where(b.isna())).fillna(b.where(a.isna()))
+
+
 def revisions_history(inputs: MacroInputs, key: str) -> pd.DataFrame:
     cy1 = load_estimates(inputs, key, "CY1")
     cy2 = load_estimates(inputs, key, "CY2").reindex(cy1.index)
     out = pd.DataFrame(index=cy1.index)
     for n in (4, 13):
         out[f"eps_chg_{n}w_cy1"], out[f"eps_chg_{n}w_cy2"] = eps_change(cy1, cy2, n)
-    out["value"] = out.mean(axis=1)  # CY2 is unavailable for windows spanning the March rollover
+    # CY2 is unavailable for windows spanning the March rollover: CY1 alone then
+    out["value"] = _blend(out.filter(like="_cy1").mean(axis=1, skipna=False),
+                          out.filter(like="_cy2").mean(axis=1, skipna=False), cy1_weight(cy1, cy2))
     return out
 
 
 def earnings_breadth_history(inputs: MacroInputs, key: str) -> pd.DataFrame:
-    out = pd.DataFrame()
-    for cy in ("CY1", "CY2"):
-        d = load_estimates(inputs, key, cy)
-        net = (d["Num of Cos Up"] - d["Num of Cos Down"]) / d[["Num of Cos Up", "Num of Cos Down", "Num of Cos Unch"]].sum(axis=1)
-        out[f"net_{cy.lower()}"] = net.rolling(4).mean()
-    out["value"] = out.mean(axis=1)
+    """Net revision ratio per year from FactSet's 1-month up/down counts (the 1-month window is the only
+    smoothing), blended toward the next 12 months."""
+    cy1, cy2 = load_estimates(inputs, key, "CY1"), load_estimates(inputs, key, "CY2")
+    out = pd.DataFrame(index=cy1.index)
+    for cy, d in (("CY1", cy1), ("CY2", cy2.reindex(cy1.index))):
+        out[f"net_{cy.lower()}"] = ((d["Num of Cos Up"] - d["Num of Cos Down"])
+                                    / d[["Num of Cos Up", "Num of Cos Down", "Num of Cos Unch"]].sum(axis=1))
+    out["value"] = _blend(out["net_cy1"], out["net_cy2"], cy1_weight(cy1, cy2.reindex(cy1.index)))
     return out
 
 

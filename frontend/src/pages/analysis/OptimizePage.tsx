@@ -19,6 +19,7 @@ import {
   OPTIMIZE_MODES,
   REBALANCE_OPTIONS,
   boundsNote,
+  boundsProblem,
   buildOptimizeRequest,
   cashAffectsBounds,
   canOptimize,
@@ -42,6 +43,7 @@ import {
   portfolioShareRows,
   weightRows,
   optimizeCsv,
+  optimizeErrorMessage,
   optimizeCsvFilename,
 } from '../../lib/optimize'
 import type { ApplyPlan, OptimizeSettings, TradeBasis } from '../../lib/optimize'
@@ -110,6 +112,7 @@ export function OptimizePage(): JSX.Element | null {
 
   const cashAfter = cashAfterDeploy(current.cashWeight, cashDeployPct)
   const runnable = canOptimize(current)
+  const problem = boundsProblem(settings, current.cashWeight, cashAfter, current.positions.length)
   const plan =
     run.status === 'ready'
       ? applyPlan(current, run.response, prices.status === 'ready' ? prices.lastClose : new Map(), cashAfter)
@@ -235,7 +238,30 @@ export function OptimizePage(): JSX.Element | null {
               {boundsNote(settings, cashAfter) !== null && (
                 <p className="mt-1 text-xs text-[var(--color-muted)]">{boundsNote(settings, cashAfter)}</p>
               )}
+              {problem !== null && <p className="mt-1 text-xs text-brand-negative">{problem}</p>}
             </div>
+
+            {current.cashWeight > 0 && (
+              <Tooltip
+                block
+                label={`Move this share of the portfolio's cash into the holdings, keeping the Optimized proportions. Updates the table, Export CSV and Apply to portfolio. ${cashAffectsBounds(settings) ? 'Min/Max weight depend on cash, so a change needs a re-run.' : 'No re-run needed.'}`}
+              >
+                <div className="mb-3">
+                  <label className="mb-1 block text-xs font-medium text-[var(--color-muted)]">
+                    {`Cash to deploy: ${cashDeployPct}% · cash ${current.cashWeight.toFixed(1)}% → ${cashAfter.toFixed(1)}%`}
+                  </label>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    step={5}
+                    value={cashDeployPct}
+                    onChange={(event) => setCashDeployPct(Number(event.target.value))}
+                    className="w-full accent-[var(--color-primary)]"
+                  />
+                </div>
+              </Tooltip>
+            )}
 
             {settings.mode === 'target_volatility' && (
               <div>
@@ -324,8 +350,8 @@ export function OptimizePage(): JSX.Element | null {
           </div>
         </div>
 
-        {run.status === 'error' && <p className="mt-3 text-sm text-brand-negative">{run.message}</p>}
-        {run.status === 'error' && boundsNote(settings, cashAfter) !== null && (
+        {run.status === 'error' && <p className="mt-3 text-sm text-brand-negative">{optimizeErrorMessage(run.message, problem)}</p>}
+        {run.status === 'error' && optimizeErrorMessage(run.message, problem) === run.message && boundsNote(settings, cashAfter) !== null && (
           <p className="mt-1 text-xs text-[var(--color-muted)]">{boundsNote(settings, cashAfter)}</p>
         )}
         <div className="flex justify-end mt-4">
@@ -356,7 +382,6 @@ export function OptimizePage(): JSX.Element | null {
           applied={run.applied}
           applyError={applyError}
           cashDeployPct={cashDeployPct}
-          onCashDeployChange={setCashDeployPct}
           cashAfter={cashAfter}
           runCashDeployPct={run.cashDeployPct}
           runCashAfter={run.cashAfter}
@@ -423,7 +448,6 @@ function OptimizeResults({
   applied,
   applyError,
   cashDeployPct,
-  onCashDeployChange,
   cashAfter,
   runCashDeployPct,
   runCashAfter,
@@ -438,7 +462,6 @@ function OptimizeResults({
   applied: boolean
   applyError: string | null
   cashDeployPct: number
-  onCashDeployChange: (cashDeployPct: number) => void
   cashAfter: number
   runCashDeployPct: number
   runCashAfter: number
@@ -547,27 +570,6 @@ function OptimizeResults({
             </Tooltip>
           </div>
         </div>
-        {portfolio.cashWeight > 0 && (
-          <Tooltip
-            block
-            label={`Move this share of the portfolio's cash into the holdings, keeping the Optimized proportions. Updates the table, Export CSV and Apply to portfolio. ${cashAffectsBounds(liveSettings) ? 'Min/Max weight depend on cash, so a change needs a re-run.' : 'No re-run needed.'}`}
-          >
-            <div className="mb-3">
-              <label className="mb-1 block text-xs font-medium text-[var(--color-muted)]">
-                {`Cash to deploy: ${cashDeployPct}% · cash ${portfolio.cashWeight.toFixed(1)}% → ${cashAfter.toFixed(1)}%`}
-              </label>
-              <input
-                type="range"
-                min={0}
-                max={100}
-                step={5}
-                value={cashDeployPct}
-                onChange={(event) => onCashDeployChange(Number(event.target.value))}
-                className="w-full accent-[var(--color-primary)]"
-              />
-            </div>
-          </Tooltip>
-        )}
         {applied && (
           <p className="text-sm text-brand-positive mb-3">
             Applied. Holdings now use the Optimized weights. Run again to compare against them.

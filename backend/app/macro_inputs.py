@@ -1,36 +1,34 @@
-"""The 15 uploaded files the Macro scorecard is built from, their parsers, and format templates.
+"""The 3 uploaded files the Macro scorecard is built from, their parsers, and format templates.
 
 Pure: no database, no network, no filesystem. Bytes in, frames out.
 
-`parse_slot` turns one uploaded workbook into exactly the frames the scorecard project read from
-disk with `pd.read_excel`, or raises `MacroInputError` with a message a user can act on. It checks
-only what the scorecard actually reads. `template_workbook` writes a workbook with the real
-export's structure (sheet names, header rows, column order, date formats) and entirely synthetic
-values. It is the "Sample data" download: the licensed FactSet / Bloomberg / S&P Global exports
-themselves are never served.
+`parse_slot` turns one uploaded workbook into the frames the scorecard reads, or raises
+`MacroInputError` with a message a user can act on. It checks only what the scorecard actually
+reads. The FactSet slot is one Excel add-in pull with a tab per ETF; its estimates and holdings are
+read exactly as the scorecard project's `factset_pull.py` reads them. The Bloomberg macro slot must be
+a values copy: a workbook that still holds formulas is the live terminal sheet and is refused.
+`template_workbook` writes a workbook with the real export's structure (sheet names, header rows,
+column order, date formats) and entirely synthetic values. It is the "Sample data" download: the
+licensed FactSet / Bloomberg / S&P Global exports themselves are never served.
 
-Port of the loaders in the scorecard project's `scorecard.py` and `econ_scorecard.py`. The
-calculations that consume these frames are not ported here.
+Port of the loaders in the scorecard project's `factset_pull.py`, `scorecard.py` and
+`econ_scorecard.py`. The calculations that consume these frames are not ported here.
 """
 
-import re
 import zlib
-from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, time, timedelta
 from io import BytesIO
 
 import numpy as np
 import pandas as pd
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 
-MARKETS = {  # key -> (label, CY1/CY2 tab, constituents file prefix)
-    "US": ("U.S.", "SPY-USA", "SPX"), "CA": ("Canada", "EWC-USA", "EWC"), "UK": ("U.K.", "EWU-USA", "EWU"),
-    "EZ": ("Eurozone", "EZU-USA", "EZU"), "DE": ("Germany", "EWG-USA", "EWG"), "FR": ("France", "EWQ-USA", "EWQ"),
-    "JP": ("Japan", "EWJ-USA", "EWJ"),
-    "CN": ("China", "MCHI-USA", "MCHI"), "BR": ("Brazil", "EWZ-USA", "EWZ"), "KR": ("South Korea", "EWY-USA", "EWY"),
-    "TW": ("Taiwan", "EWT-USA", "EWT"),
+MARKETS = {  # key -> (label, FactSet pull tab)
+    "US": ("U.S.", "SPY-US"), "CA": ("Canada", "EWC-US"), "UK": ("U.K.", "EWU-US"), "EZ": ("Eurozone", "EZU-US"),
+    "DE": ("Germany", "EWG-US"), "FR": ("France", "EWQ-US"), "JP": ("Japan", "EWJ-US"),
+    "CN": ("China", "MCHI-US"), "BR": ("Brazil", "EWZ-US"), "KR": ("South Korea", "EWY-US"), "TW": ("Taiwan", "EWT-US"),
 }
 
 # FactSet country code (the part after the last "-" in a holdings ticker) -> Yahoo suffix.
@@ -50,22 +48,12 @@ PMI_COL = {"US": "United States", "CA": "Canada", "UK": "United Kingdom", "EZ": 
 _MISSING_MACRO = {("CA", "Industrial Production"), ("TW", "Housing")}
 _MISSING_SERVICES_PMI = {"CA", "KR", "TW"}
 
-_CY_COLUMNS = ["Date", "EPS", "Earnings Growth (%)", "PE (x)", "PEG (x)", "Num of Cos Up", "Num of Cos Down",
-               "Num of Cos Unch"]
-_CY_REQUIRED = ["Date", "EPS", "PE (x)", "Num of Cos Up", "Num of Cos Down", "Num of Cos Unch"]
-_CY_DATE_FORMAT = "%d %b '%y"
 _ZIP_SIGNATURE = b"PK\x03\x04"
 
-# Constituents wrong-market guard: the FactSet country codes a market's holdings are expected to carry.
-_EXPECTED_CODES = {
-    "US": {"US"}, "CA": {"CA"}, "UK": {"GB"}, "DE": {"DE"}, "FR": {"FR"}, "JP": {"JP"}, "CN": {"CN", "HK"},
-    "BR": {"BR"}, "KR": {"KR"}, "TW": {"TW"},
-    "EZ": {"FR", "DE", "IT", "NL", "ES", "FI", "BE", "AT", "IE", "PT"},
-}
-_MIN_EXPECTED_SHARE = 0.5
-_EZ_MIN_CODES = 3
-_EZ_MIN_CODE_SHARE = 0.05
-_CODED_TICKER = re.compile(r".+-([A-Z]{2})")
+# The FactSet pull's weekly block and its LATEST block share these headers (the latter with LATEST_SUFFIX).
+HEADS = ["FWD_EPS", "FWD_PE", "EPS_CY1", "EPS_CY2", "UP_CY1", "DOWN_CY1", "UNCH_CY1", "UP_CY2", "DOWN_CY2", "UNCH_CY2"]
+LATEST_SUFFIX = "_LATEST"
+TICKERS = "Tickers"
 
 TEMPLATE_END = date(2026, 10, 30)  # a Friday; the last date in every dated template
 
@@ -76,16 +64,13 @@ class Slot:
     label: str  # shown to users in the upload dialog
     source: str  # "FactSet" | "Bloomberg" | "S&P Global"
     filename: str  # the conventional export name; also the template's download name
-    market: str | None  # MARKETS key for a constituents slot, else None
+    market: str | None  # always None: kept so the stored-slot serialization does not change
 
 
 SLOTS: tuple[Slot, ...] = (
-    Slot("cy1", "CY1 forward EPS estimates", "FactSet", "CY1.xlsx", None),
-    Slot("cy2", "CY2 forward EPS estimates", "FactSet", "CY2.xlsx", None),
-    Slot("macro", "Bloomberg macro series", "Bloomberg", "Bloomberg_Macro_Data_Values.xlsx", None),
+    Slot("factset", "FactSet CY pull (estimates and ETF holdings)", "FactSet", "FactSet_CY_Pull.xlsx", None),
+    Slot("macro", "Bloomberg macro series", "Bloomberg", "Bloomberg_Macro_Data.xlsx", None),
     Slot("pmis", "S&P Global PMIs", "S&P Global", "PMIs.xlsx", None),
-    *(Slot(f"cons_{prefix.lower()}", f"{label} holdings ({prefix})", "FactSet", f"{prefix}CONS.xlsx", key)
-      for key, (label, _tab, prefix) in MARKETS.items()),
 )
 _SLOT_BY_ID = {slot.id: slot for slot in SLOTS}
 
@@ -101,17 +86,17 @@ class MacroInputError(ValueError):
 @dataclass(frozen=True)
 class ParsedSlot:
     slot_id: str
-    data_through: date | None  # newest date in the file; None for constituents (they carry no date)
+    data_through: date | None  # newest date in the file
     frames: dict[str, pd.DataFrame]
 
 
 @dataclass(frozen=True)
 class MacroInputs:
-    cy1: dict[str, pd.DataFrame]  # CY tab name -> frame, the 11 MARKETS tabs only
+    cy1: dict[str, pd.DataFrame]  # FactSet pull tab name -> estimates frame (newest first), the 11 MARKETS tabs
     cy2: dict[str, pd.DataFrame]
     macro: dict[str, pd.DataFrame]  # the six MACRO_SHEET sheet names -> frame
     pmis: dict[str, pd.DataFrame]  # "All PMIs", "All Services PMIs" -> frame
-    constituents: dict[str, pd.DataFrame]  # MARKETS key -> frame
+    constituents: dict[str, pd.DataFrame]  # MARKETS key -> holdings frame: FactSet `id` and `ticker` columns
 
 
 def yahoo_ticker(code: str) -> str | None:
@@ -174,27 +159,134 @@ def _later(a: date | None, b: date | None) -> date | None:
     return b if a is None else a if b is None else max(a, b)
 
 
-def _parse_cy(slot: Slot, book: pd.ExcelFile) -> ParsedSlot:
-    tabs = [tab for _label, tab, _prefix in MARKETS.values()]
+def _dates(s: pd.Series) -> pd.Series:
+    """Date column as written by FDS ... .dates: real dates if the cells are date-formatted, else Excel serials."""
+    def one(v):
+        if isinstance(v, (pd.Timestamp, datetime)):
+            return pd.Timestamp(v)
+        if isinstance(v, (int, float)) and 20000 < v < 100000:          # Excel serial (days since 1899-12-30)
+            return pd.Timestamp("1899-12-30") + pd.Timedelta(days=float(v))
+        return pd.NaT
+    return pd.to_datetime(s.map(one), errors="coerce").dt.normalize()
+
+
+def _weekly(tab: str, raw: pd.DataFrame) -> pd.DataFrame:
+    """Weekly block (+ today's point if newer), oldest first; Date + HEADS, numbers coerced ('-', #N/A -> NaN)."""
+    raw = raw.rename(columns={tab: "Date"})
+    d = raw[["Date"] + HEADS].copy()
+    d["Date"] = _dates(d["Date"])
+    d = d.dropna(subset=["Date"]).copy()
+    d[HEADS] = d[HEADS].apply(pd.to_numeric, errors="coerce")
+    if "LATEST_DATE" in raw:
+        last = raw[["LATEST_DATE"] + [h + LATEST_SUFFIX for h in HEADS]].iloc[[0]].copy()
+        last.columns = ["Date"] + HEADS
+        last["Date"] = _dates(last["Date"])
+        last[HEADS] = last[HEADS].apply(pd.to_numeric, errors="coerce")
+        if last["Date"].notna().all() and last["EPS_CY1"].notna().all() and last["Date"].iloc[0] > d["Date"].max():
+            d = pd.concat([d, last], ignore_index=True)
+    return d
+
+
+def _estimates(d: pd.DataFrame, cy: str) -> pd.DataFrame:
+    """One calendar year's estimate history for an ETF, newest first:
+    Date, EPS, PE (x), Num of Cos Up / Down / Unch."""
+    y = cy[-1]
+    e = d[f"EPS_CY{y}"]
+    return pd.DataFrame({
+        "Date": d["Date"], "EPS": e, "PE (x)": d["FWD_EPS"] * d["FWD_PE"] / e,
+        "Num of Cos Up": d[f"UP_CY{y}"], "Num of Cos Down": d[f"DOWN_CY{y}"], "Num of Cos Unch": d[f"UNCH_CY{y}"],
+    }).iloc[::-1].reset_index(drop=True)
+
+
+def _holdings(slot: Slot, content: bytes, tabs: list[str]) -> dict[str, pd.DataFrame]:
+    """Current members of each ETF: FactSet id + ticker-region code ('SAB-ES'). Cash, futures and ids FactSet
+    can't map keep their row with a non-ticker value (e.g. '#N/A'); the scorecard skips those."""
+    # openpyxl, not pandas: pandas turns Excel error cells into blanks, but here '#N/A' (not a stock) and an
+    # empty cell (Tickers formula missing on that row) mean different things
+    out = {}
+    try:
+        wb = load_workbook(BytesIO(content), read_only=True, data_only=True)
+    except Exception:
+        raise _not_xlsx(slot) from None
+    try:
+        for tab in tabs:
+            try:
+                rows = wb[tab].iter_rows(values_only=True)
+                head = [str(v).strip().lower() if v is not None else "" for v in next(rows, ())]
+                if TICKERS.lower() not in head:
+                    raise MacroInputError(slot.id, f"{slot.label}: sheet '{tab}' has no 'Tickers' column (ETF holdings).")
+                t = head.index(TICKERS.lower())
+                recs = [(r[t - 1], r[t]) for r in rows if len(r) > t]
+            except MacroInputError:
+                raise
+            except Exception:  # a sheet whose XML is damaged is as unusable as a file that is not a workbook
+                raise _not_xlsx(slot) from None
+            h = pd.DataFrame(recs, columns=["id", "ticker"])
+            h = h[h["id"].notna() & (h["id"].astype(str).str.strip() != "")]
+            h = h[~h["id"].astype(str).str.startswith("#")]                   # array padding
+            out[tab] = h.astype({"id": str}).reset_index(drop=True)
+    finally:
+        wb.close()
+    return out
+
+
+def _parse_factset(slot: Slot, book: pd.ExcelFile, content: bytes) -> ParsedSlot:
+    tabs = [tab for _label, tab in MARKETS.values()]
     _require_sheets(slot, book, tabs)
-    frames = _read(slot, book, sheet_name=tabs, header=2)
+    raw = _read(slot, book, sheet_name=tabs)
+    for tab in tabs:  # row-1 checks first, across every tab, so a bad header is named before a half-empty pull
+        missing = [head for head in HEADS if head not in raw[tab].columns]
+        if missing:
+            raise MacroInputError(slot.id, f"{slot.label}: sheet '{tab}' has no {_quoted(missing)} column in row 1.")
+        if raw[tab].columns[0] != tab:
+            raise MacroInputError(
+                slot.id, f"{slot.label}: sheet '{tab}' must hold its FactSet identifier '{tab}' in cell A1.")
+    holdings = _holdings(slot, content, tabs)
+    frames: dict[str, pd.DataFrame] = {}
     data_through = None
     for tab in tabs:
-        df = frames[tab]
-        missing = [column for column in _CY_REQUIRED if column not in df.columns]
-        if missing:
+        weekly = _weekly(tab, raw[tab])
+        if not weekly["EPS_CY1"].notna().any():
             raise MacroInputError(
-                slot.id, f"{slot.label}: sheet '{tab}' has no {_quoted(missing)} column in its header row (row 3).")
-        dates = pd.to_datetime(df["Date"], format=_CY_DATE_FORMAT, errors="coerce")
-        usable = dates.notna() & pd.to_numeric(df["EPS"], errors="coerce").notna()
-        if not usable.any():
+                slot.id, f"{slot.label}: sheet '{tab}' has no dated row with a numeric EPS_CY1. If the file was saved "
+                         "before the FactSet refresh finished, refresh it, wait until no cell shows #Calc, and save again.")
+        if not any(yahoo_ticker(t) for t in holdings[tab]["ticker"]):
             raise MacroInputError(
-                slot.id, f"{slot.label}: sheet '{tab}' has no row with a date like 05 Nov '26 and a numeric EPS.")
-        data_through = _later(data_through, dates[usable].max().date())
-    return ParsedSlot(slot.id, data_through, dict(frames))
+                slot.id, f"{slot.label}: sheet '{tab}' has no holding with a ticker that maps to a Yahoo symbol.")
+        data_through = _later(data_through, weekly["Date"].max().date())
+        frames[f"CY1|{tab}"] = _estimates(weekly, "CY1")
+        frames[f"CY2|{tab}"] = _estimates(weekly, "CY2")
+        frames[f"holdings|{tab}"] = holdings[tab]
+    return ParsedSlot(slot.id, data_through, frames)
 
 
-def _parse_macro(slot: Slot, book: pd.ExcelFile) -> ParsedSlot:
+def _reject_formulas(slot: Slot, content: bytes) -> None:
+    """The live Bloomberg sheet holds BDH formulas. Without cached values the anchor cell of each series reads
+    as empty, so every series would silently lose its first row. Only a values copy is accepted."""
+    found = False
+    try:
+        wb = load_workbook(BytesIO(content), read_only=True, data_only=False)
+        try:
+            for ws in wb.worksheets:
+                for row in ws.iter_rows(values_only=True):
+                    if any(isinstance(v, str) and v.startswith("=") for v in row):
+                        found = True
+                        break
+                if found:
+                    break
+        finally:
+            wb.close()
+    except Exception:  # a sheet whose XML is damaged is as unusable as a file that is not a workbook
+        raise _not_xlsx(slot) from None
+    if found:
+        raise MacroInputError(
+            slot.id, f"{slot.label}: this workbook still contains formulas, so it looks like the live Bloomberg sheet. "
+                     "Open it at the terminal, let it refresh, then save a values copy (copy each sheet, "
+                     "Paste Special > Values) and upload that.")
+
+
+def _parse_macro(slot: Slot, book: pd.ExcelFile, content: bytes) -> ParsedSlot:
+    _reject_formulas(slot, content)
     sheets = list(MACRO_SHEET.values())
     _require_sheets(slot, book, sheets)
     frames = _read(slot, book, sheet_name=sheets, header=None)
@@ -213,7 +305,7 @@ def _parse_macro(slot: Slot, book: pd.ExcelFile) -> ParsedSlot:
     return ParsedSlot(slot.id, data_through, dict(frames))
 
 
-def _parse_pmis(slot: Slot, book: pd.ExcelFile) -> ParsedSlot:
+def _parse_pmis(slot: Slot, book: pd.ExcelFile, content: bytes) -> ParsedSlot:
     sheets = ["All PMIs", "All Services PMIs"]
     _require_sheets(slot, book, sheets)
     frames = _read(slot, book, sheet_name=sheets)
@@ -225,49 +317,30 @@ def _parse_pmis(slot: Slot, book: pd.ExcelFile) -> ParsedSlot:
         names = [str(column) for column in df.columns]
         skipped = _MISSING_SERVICES_PMI if sheet == "All Services PMIs" else set()
         missing = []
+        validated = []  # the country columns the scorecard reads from this sheet
         for key, name in PMI_COL.items():
             if key in skipped:
                 continue
-            found = any(n.startswith("China") for n in names) if key == "CN" else name in names
+            found = [n for n in names if n.startswith("China")] if key == "CN" else [name] * (name in names)
             if not found:
                 missing.append(name)
+            validated.extend(found)
         if missing:
             raise MacroInputError(slot.id, f"{slot.label}: sheet '{sheet}' has no column {_quoted(missing)}.")
-        data_through = _later(data_through, _newest(df["Date"]))
+        # The export pre-fills dates years ahead of the last published month, so a date counts only on a row
+        # where a validated country has a value.
+        values = df[list(dict.fromkeys(validated))].apply(pd.to_numeric, errors="coerce")
+        data_through = _later(data_through, _newest(df.loc[values.notna().any(axis=1), "Date"]))
     return ParsedSlot(slot.id, data_through, dict(frames))
 
 
-def _wrong_market(slot: Slot) -> MacroInputError:
-    label, _tab, prefix = MARKETS[slot.market]
-    return MacroInputError(slot.id, f"This doesn't look like the {label} ({prefix}) holdings file.")
-
-
-def _parse_constituents(slot: Slot, book: pd.ExcelFile) -> ParsedSlot:
-    df = _read(slot, book, sheet_name=0)
-    if df.shape[1] < 3 or str(df.columns[2]).strip() != "Ticker":
-        raise MacroInputError(
-            slot.id, f"{slot.label}: the third column must be headed 'Ticker' (holdings export: name, weight, ticker).")
-    tickers = df.iloc[1:, 2]  # the first data row is the "Total (Count: N)" row
-    if not any(yahoo_ticker(t) for t in tickers):
-        raise MacroInputError(slot.id, f"{slot.label}: no ticker in the 'Ticker' column maps to a Yahoo symbol.")
-    codes = [m.group(1) for m in (_CODED_TICKER.fullmatch(t) for t in tickers if isinstance(t, str)) if m]
-    expected = _EXPECTED_CODES[slot.market]
-    if not codes or sum(code in expected for code in codes) / len(codes) < _MIN_EXPECTED_SHARE:
-        raise _wrong_market(slot)
-    if slot.market == "EZ":
-        counts = Counter(code for code in codes if code in expected)
-        if sum(n / len(codes) >= _EZ_MIN_CODE_SHARE for n in counts.values()) < _EZ_MIN_CODES:
-            raise _wrong_market(slot)
-    return ParsedSlot(slot.id, None, {"holdings": df})
-
-
-_PARSERS = {"cy1": _parse_cy, "cy2": _parse_cy, "macro": _parse_macro, "pmis": _parse_pmis}
+_PARSERS = {"factset": _parse_factset, "macro": _parse_macro, "pmis": _parse_pmis}
 
 
 def parse_slot(slot_id: str, content: bytes) -> ParsedSlot:
     slot = _SLOT_BY_ID[slot_id]  # unknown slot_id -> KeyError
     book = _load_book(slot, content)
-    return _PARSERS.get(slot_id, _parse_constituents)(slot, book)
+    return _PARSERS[slot_id](slot, book, content)
 
 
 def parse_inputs(files: Mapping[str, bytes]) -> MacroInputs:
@@ -276,23 +349,19 @@ def parse_inputs(files: Mapping[str, bytes]) -> MacroInputs:
         if slot.id not in files:
             raise MacroInputError(slot.id, f"No file uploaded for {slot.label}")
         parsed[slot.id] = parse_slot(slot.id, files[slot.id])
+    frames = parsed["factset"].frames
     return MacroInputs(
-        cy1=parsed["cy1"].frames,
-        cy2=parsed["cy2"].frames,
+        cy1={tab: frames[f"CY1|{tab}"] for _label, tab in MARKETS.values()},
+        cy2={tab: frames[f"CY2|{tab}"] for _label, tab in MARKETS.values()},
         macro=parsed["macro"].frames,
         pmis=parsed["pmis"].frames,
-        constituents={slot.market: parsed[slot.id].frames["holdings"] for slot in SLOTS if slot.market},
+        constituents={key: frames[f"holdings|{tab}"] for key, (_label, tab) in MARKETS.items()},
     )
 
 
 # --------------------------------------------------------------------------- templates
 # Structure is copied from the real exports: sheet names and order, header rows, column order and
 # date formats. Every value is generated.
-
-# The real CY books list the tabs in this order, which is not MARKETS' order.
-_CY_TAB_ORDER = ["SPY-USA", "EWJ-USA", "EZU-USA", "EWY-USA", "EWT-USA", "MCHI-USA", "EWZ-USA", "EWU-USA",
-                 "EWC-USA", "EWQ-USA", "EWG-USA"]
-_CY_FORMATS = [None, "#,##0.00", "#,##0.0", "#,##0.0", "#,##0.0", "#,##0", "#,##0", "#,##0"]
 
 # The real Bloomberg workbook: one tab per indicator, then two the scorecard ignores. Each indicator tab
 # holds one (date, value) column pair per country, in this order, country name in row 1, ticker in row 2.
@@ -338,32 +407,40 @@ def _bytes(workbook: Workbook) -> bytes:
     return buffer.getvalue()
 
 
-def _cy_template(slot_id: str, rng: np.random.Generator) -> bytes:
-    weeks = pd.date_range("2016-01-01", TEMPLATE_END, freq="W-FRI")[::-1]  # newest first, like the export
+def _factset_template(rng: np.random.Generator) -> bytes:
+    weeks = pd.date_range("2016-01-01", TEMPLATE_END, freq="W-FRI")  # oldest first, like the pull
     n = len(weeks)
-    dates = [f"{d.strftime('%d %b')} '{d.strftime('%y')}" for d in weeks]
+    dates = [d.to_pydatetime() for d in weeks]
+    latest_date = datetime.combine(TEMPLATE_END + timedelta(days=3), time())
     wb = Workbook()
     wb.remove(wb.active)
-    for tab in _CY_TAB_ORDER:
-        base = rng.uniform(3, 30) * (1.08 if slot_id == "cy2" else 1.0)
-        eps = base * np.exp(np.cumsum(rng.normal(0.0008, 0.01, n)))[::-1]  # oldest first drifting up, then flipped
-        growth = rng.normal(8, 4, n)
-        pe = np.clip(_walk(rng, n, 20, 1.2), 10, 30)
-        peg = np.abs(pe / np.maximum(np.abs(growth), 1.0))
-        up = rng.integers(1, 41, n)
-        down = rng.integers(1, 41, n)
-        unch = rng.integers(0, 15, n)
+    for key, (_label, tab) in MARKETS.items():
+        eps1 = rng.uniform(3, 30) * np.exp(np.cumsum(rng.normal(0.0008, 0.01, n)))
+        eps2 = eps1 * 1.08
+        fwd_eps = (eps1 + eps2) / 2
+        fwd_pe = np.clip(_walk(rng, n, 20, 1.2), 10, 28)
+        counts = {name: rng.integers(lo, hi, n) for name, (lo, hi) in
+                  {"UP_CY1": (1, 41), "DOWN_CY1": (1, 41), "UNCH_CY1": (0, 15),
+                   "UP_CY2": (1, 41), "DOWN_CY2": (1, 41), "UNCH_CY2": (0, 15)}.items()}
+        columns = {"FWD_EPS": fwd_eps, "FWD_PE": fwd_pe, "EPS_CY1": eps1, "EPS_CY2": eps2, **counts}
         ws = wb.create_sheet(tab)
-        ws["A1"] = tab
-        ws["A2"] = "Estimate History"
-        ws.append(_CY_COLUMNS)
+        ws.append([tab, *HEADS, "Cos", TICKERS, "LATEST_DATE", *[h + LATEST_SUFFIX for h in HEADS]])
         for i in range(n):
-            ws.append([dates[i], float(eps[i]), float(growth[i]), float(pe[i]), float(peg[i]),
-                       int(up[i]), int(down[i]), int(unch[i])])
-        for row in ws.iter_rows(min_row=4, max_row=n + 3):
-            for cell, fmt in zip(row, _CY_FORMATS):
-                if fmt:
-                    cell.number_format = fmt
+            ws.append([dates[i], *(float(columns[h][i]) if h not in counts else int(columns[h][i]) for h in HEADS)])
+        first, cons, tick = 2, len(HEADS) + 2, len(HEADS) + 3
+        codes = _TEMPLATE_CODES[key]
+        for i in range(1, _TEMPLATE_ROWS + 1):
+            code = codes[(i - 1) % len(codes)]
+            if key == "CN":  # A-share digits starting 6 or 0, or Hong Kong digits
+                symbol = f"{6 if (i // 2) % 2 else 0}{i:05d}" if code == "CN" else str(9000 + i)
+            else:
+                symbol = f"SAMPLE{i}"
+            ws.cell(row=first + i - 1, column=cons, value=f"SAMPLE-ID-{i}")
+            ws.cell(row=first + i - 1, column=tick, value=f"{symbol}-{code}")
+        # the LATEST block: today's point, one row, a few days after the last weekly row
+        ws.cell(row=2, column=tick + 1, value=latest_date)
+        for j, h in enumerate(HEADS, tick + 2):
+            ws.cell(row=2, column=j, value=int(columns[h][-1]) if h in counts else float(columns[h][-1]) * 1.002)
     return _bytes(wb)
 
 
@@ -439,36 +516,8 @@ def _pmi_template(rng: np.random.Generator) -> bytes:
     return _bytes(wb)
 
 
-def _cons_template(slot: Slot, rng: np.random.Generator) -> bytes:
-    codes = _TEMPLATE_CODES[slot.market]
-    weights = np.sort(rng.dirichlet(np.ones(_TEMPLATE_ROWS)))[::-1] * 100
-    wb = Workbook()
-    ws = wb.active
-    ws.title = "Sheet1"
-    ws.append([None, "EQ %Port", "Ticker"])
-    ws.append([f"Total (Count: {_TEMPLATE_ROWS})", float(weights.sum()), "-"])
-    for i in range(1, _TEMPLATE_ROWS + 1):
-        code = codes[(i - 1) % len(codes)]
-        if slot.market == "CN":  # A-share digits starting 6 or 0, or Hong Kong digits
-            symbol = f"{6 if (i // 2) % 2 else 0}{i:05d}" if code == "CN" else str(9000 + i)
-        else:
-            symbol = f"SAMPLE{i}"
-        ws.append([f"Sample Company {i}", float(weights[i - 1]), f"{symbol}-{code}"])
-    for row in ws.iter_rows(min_row=2, min_col=2, max_col=2):
-        row[0].number_format = "#,##0.00"
-    for column, width in (("A", 33), ("B", 9.6), ("C", 16.4)):
-        ws.column_dimensions[column].width = width
-    return _bytes(wb)
-
-
 def template_workbook(slot_id: str) -> bytes:
     """An .xlsx in the real export's layout with made-up values, which parse_slot accepts."""
-    slot = _SLOT_BY_ID[slot_id]
+    _SLOT_BY_ID[slot_id]  # unknown slot_id -> KeyError
     rng = _rng(slot_id)
-    if slot_id in ("cy1", "cy2"):
-        return _cy_template(slot_id, rng)
-    if slot_id == "macro":
-        return _macro_template(rng)
-    if slot_id == "pmis":
-        return _pmi_template(rng)
-    return _cons_template(slot, rng)
+    return {"factset": _factset_template, "macro": _macro_template, "pmis": _pmi_template}[slot_id](rng)

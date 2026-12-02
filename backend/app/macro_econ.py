@@ -75,28 +75,35 @@ QUOTED = {
     ("UK", "Housing"): "level", ("BR", "Housing"): "level", ("KR", "Housing"): "level",
     **{(k, "GDP"): "qoq" for k in ("EZ", "DE", "FR", "UK", "CN", "BR", "KR")},
     **{(k, "GDP"): "qoq_saar" for k in ("US", "CA", "JP")},
+    ("CA", "Industrial Production"): "level",       # CAGDINDU = StatCan GDP, industrial production (chained $)
 }
 NOMINAL_RETAIL = {"US", "CA", "CN", "JP", "TW"}   # value-based retail series -> deflated by CPI
 
 # Series we know are wrong/unavailable: shown as n/a, left out of the average.
 MISSING = {
-    ("CA", "Industrial Production"): "Bloomberg CAIPYOY is producer prices, not output - needs re-pull",
-    ("TW", "Housing"): "Bloomberg TWBPYOY returns 'Invalid Security' - needs re-pull",
+    ("TW", "Housing"): "No Taiwan permits/starts series on Bloomberg; first registrations (completions) lag too much",
     **{(k, "Services PMI"): "No S&P Global services PMI is published" for k in ("CA", "KR", "TW")},
 }
 # Shown in the tooltip: where a series measures something other than the row's name suggests.
 NOTES = {
-    ("US", "Consumer Sentiment"): "UMich headline sentiment",
-    ("JP", "Consumer Sentiment"): "BoJ opinion survey, quarterly",
-    ("CA", "Consumer Sentiment"): "Bloomberg Nanos weekly index (monthly last)",
+    ("US", "Consumer Sentiment"): "UMich consumer expectations index",
+    ("JP", "Consumer Sentiment"): "Cabinet Office consumer confidence (forward-looking, next 6 months)",
+    ("CA", "Consumer Sentiment"): "Bloomberg Nanos expectations index, weekly (monthly last)",
+    ("EZ", "Consumer Sentiment"): "EC consumer confidence, expectations component",
+    ("DE", "Consumer Sentiment"): "GfK economic outlook",
+    ("UK", "Consumer Sentiment"): "GfK personal finances, next 12 months",
+    ("CN", "Consumer Sentiment"): "consumer expectations index",
+    ("BR", "Consumer Sentiment"): "FGV consumer expectations, SA",
+    ("KR", "Consumer Sentiment"): "BoK consumer survey, expectations",
     ("US", "Housing"): "building permits",
     ("CA", "Housing"): "OECD construction orders",
+    ("CA", "Industrial Production"): "StatCan GDP by industry: industrial production, monthly (YoY of level)",
     ("EZ", "Housing"): "residential permits", ("DE", "Housing"): "building permits",
     ("FR", "Housing"): "authorized new dwellings", ("KR", "Housing"): "building permits",
     ("UK", "Housing"): "housing starts (England), quarterly",
     ("CN", "Housing"): "floor space started, year-to-date YoY",
     ("BR", "Housing"): "Sao Paulo only (Secovi)", ("JP", "Housing"): "housing starts",
-    ("JP", "Retail Sales"): "department stores & supermarkets only",
+    ("JP", "Retail Sales"): "METI commercial sales YoY (NSA)",
 }
 
 # --------------------------------------------------------------------------- loaders

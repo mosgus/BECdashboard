@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from io import BytesIO
 
 import pytest
@@ -29,7 +29,7 @@ UTC = timezone.utc
 T = datetime(2026, 11, 25, 12, 0, tzinfo=UTC)
 H = timedelta(hours=1)
 M = timedelta(minutes=1)
-SLOT = "cons_spx"  # a constituents workbook is tiny, so these tests do not pay for a CY parse
+SLOT = "pmis"  # the PMI workbook is small and fast to parse, so these tests do not pay for a FactSet parse
 
 
 @pytest.fixture
@@ -49,7 +49,7 @@ def template():
 def _variant(template: bytes, n: int) -> bytes:
     """A valid workbook whose bytes differ per n."""
     wb = load_workbook(BytesIO(template))
-    wb.active["A3"] = f"Sample Company variant {n}"
+    wb.create_sheet("Notes")["A1"] = f"variant {n}"  # a sheet the parser ignores, so each variant stays a valid PMI workbook
     out = BytesIO()
     wb.save(out)
     return out.getvalue()
@@ -178,13 +178,13 @@ def test_evict_does_not_depend_on_row_order():
 
 
 def test_first_upload_opens_a_window_and_becomes_live(db_mode, template):
-    status = store_upload(SLOT, "SPXCONS.xlsx", template, "  Ada  ", T)
+    status = store_upload(SLOT, "PMIs.xlsx", template, "  Ada  ", T)
 
     assert status.slot_id == SLOT
     assert len(status.versions) == 1
     version = status.versions[0]
-    assert (version.filename, version.size_bytes, version.uploaded_by) == ("SPXCONS.xlsx", len(template), "Ada")
-    assert version.live is True and version.uploaded_at == T and version.data_through is None
+    assert (version.filename, version.size_bytes, version.uploaded_by) == ("PMIs.xlsx", len(template), "Ada")
+    assert version.live is True and version.uploaded_at == T and version.data_through == date(2026, 10, 1)
     assert status.gate == Gate(True, False, T + H, None)
     assert status.can_revert is False
     assert _opens_window() == [True]
@@ -372,8 +372,8 @@ def test_a_slot_locked_during_the_parse_is_refused_at_the_insert(db_mode, templa
 
 def test_an_empty_filename_falls_back_to_the_slots_conventional_name(db_mode, template):
     status = store_upload(SLOT, "dir/", template, "Ada", T)
-    assert status.versions[0].filename == "SPXCONS.xlsx"
-    assert store_upload(SLOT, "", _variant(template, 1), "Ada", T + M).versions[0].filename == "SPXCONS.xlsx"
+    assert status.versions[0].filename == "PMIs.xlsx"
+    assert store_upload(SLOT, "", _variant(template, 1), "Ada", T + M).versions[0].filename == "PMIs.xlsx"
 
 
 def test_live_versions_skip_reverted_rows_and_slots_without_a_live_version(db_mode, template):
@@ -390,9 +390,9 @@ def test_slot_statuses_cover_every_slot_in_order(db_mode, template):
 
     statuses = slot_statuses(T + M)
 
-    assert len(statuses) == 15
+    assert len(statuses) == 3
     assert [s.slot_id for s in statuses] == [slot.id for slot in SLOTS]
-    untouched = next(s for s in statuses if s.slot_id == "cons_ewc")
+    untouched = next(s for s in statuses if s.slot_id == "macro")
     assert untouched.versions == () and untouched.can_revert is False
     assert untouched.gate == Gate(True, True, None, None)
     touched = next(s for s in statuses if s.slot_id == SLOT)

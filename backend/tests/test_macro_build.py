@@ -57,7 +57,7 @@ def idle_runner():
 
 def _variant(content: bytes, n: int) -> bytes:
     wb = load_workbook(BytesIO(content))
-    wb.active["A3"] = f"Sample Company variant {n}"
+    wb.create_sheet("Notes")["A1"] = f"variant {n}"  # a sheet the parser ignores, so the variant is still valid
     out = BytesIO()
     wb.save(out)
     return out.getvalue()
@@ -99,8 +99,7 @@ def _all_keys() -> dict[str, int]:
 def test_inputs_key_names_every_slot_and_the_price_version():
     ids = _all_keys()
     assert inputs_key(ids, None) == (
-        "cy1:1,cy2:2,macro:3,pmis:4,cons_spx:5,cons_ewc:6,cons_ewu:7,cons_ezu:8,cons_ewg:9,cons_ewq:10,"
-        "cons_ewj:11,cons_mchi:12,cons_ewz:13,cons_ewy:14,cons_ewt:15|prices:none"
+        "factset:1,macro:2,pmis:3|prices:none"
     )
     assert inputs_key(ids, "2026-11-09T21:00:00+00:00").endswith("|prices:2026-11-09T21:00:00+00:00")
     assert inputs_key({k: v for k, v in ids.items() if k != "pmis"}, None) is None
@@ -111,7 +110,7 @@ def test_inputs_key_names_every_slot_and_the_price_version():
 
 
 def test_run_build_is_incomplete_with_a_slot_missing(db_mode, templates):
-    _upload_all(templates, skip=("cons_ewt",))
+    _upload_all(templates, skip=("pmis",))
 
     assert run_build(NOW) == "incomplete"
     assert _snapshots() == []
@@ -153,7 +152,7 @@ def test_only_the_newest_three_snapshots_are_kept(db_mode, templates):
     _upload_all(templates)
     for n in range(4):
         if n:  # a new live version of one slot gives the next build a different key
-            _upload("cons_spx", _variant(templates["cons_spx"], n))
+            _upload("pmis", _variant(templates["pmis"], n))
         assert run_build(NOW + timedelta(minutes=n)) == "built"
 
     rows = _snapshots()

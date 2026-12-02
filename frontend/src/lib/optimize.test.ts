@@ -8,6 +8,7 @@ import {
   applyConfirmLines,
   applyPlan,
   boundsNote,
+  boundsProblem,
   buildOptimizeRequest,
   canOptimize,
   cashAffectsBounds,
@@ -36,6 +37,7 @@ import {
   weightRows,
   optimizeCsv,
   optimizeCsvFilename,
+  optimizeErrorMessage,
   portfolioShareRows,
 } from './optimize'
 
@@ -799,5 +801,50 @@ describe('whole-portfolio bounds and two-decimal weights (contract 0214)', () =>
     const pinned = [{ ticker: 'NEW', first_bar: '2026-01-02', weight: 0.1, exceeds_max: false }]
     expect(pinnedBannerLines(pinned, 10, 55.2)[0]).toContain('held at its current 5.5%')
     expect(pinnedBannerLines(pinned, 10)[0]).toContain('held at its current 10.0%')
+  })
+})
+
+describe('infeasible bounds messages (contract 0215)', () => {
+  const P = 'These minimum weights are not mathematically possible: 12 holdings × 5% = 60% of the portfolio, but only 55.6% is invested. Set Min weight to 4% or less, or deploy at least 10% of the cash.'
+
+  it('1. explains Gunnar\'s case with a deploy suggestion', () => {
+    expect(boundsProblem({ ...DEFAULT_SETTINGS, minWeightPct: 5 }, 44.4, 44.4, 12)).toBe(P)
+  })
+
+  it('2. says more than the whole portfolio, without a deploy clause', () => {
+    expect(boundsProblem({ ...DEFAULT_SETTINGS, minWeightPct: 9 }, 44.4, 44.4, 12)).toBe(
+      'These minimum weights are not mathematically possible: 12 holdings × 9% = 108% of the portfolio, more than the whole portfolio. Set Min weight to 4% or less.',
+    )
+  })
+
+  it('3. is null when the minimums fit', () => {
+    expect(boundsProblem({ ...DEFAULT_SETTINGS, minWeightPct: 4 }, 44.4, 44.4, 12)).toBeNull()
+  })
+
+  it('4. has no deploy clause with no cash', () => {
+    expect(boundsProblem({ ...DEFAULT_SETTINGS, minWeightPct: 9 }, 0, 0, 12)).toBe(
+      'These minimum weights are not mathematically possible: 12 holdings × 9% = 108% of the portfolio, more than the whole portfolio. Set Min weight to 8% or less.',
+    )
+  })
+
+  it('5. explains maximums that are too small', () => {
+    expect(boundsProblem({ ...DEFAULT_SETTINGS, maxWeightPct: 10 }, 44.4, 44.4, 3)).toBe(
+      'These maximum weights are not mathematically possible: 3 holdings × 10% = 30% of the portfolio, but 55.6% is invested and has to be allocated. Set Max weight to 20% or more.',
+    )
+  })
+
+  it('6. is null when shorting, with no bounds, or with no holdings', () => {
+    expect(boundsProblem({ ...DEFAULT_SETTINGS, allowShort: true, minWeightPct: 5 }, 44.4, 44.4, 12)).toBeNull()
+    expect(boundsProblem(DEFAULT_SETTINGS, 44.4, 44.4, 12)).toBeNull()
+    expect(boundsProblem({ ...DEFAULT_SETTINGS, minWeightPct: 5 }, 44.4, 44.4, 0)).toBeNull()
+  })
+
+  it('7. optimizeErrorMessage replaces only a plain min/max_weight backend error', () => {
+    const backend = 'min_weight (9.0%) × N (12) = 1.08 > 1.00 — infeasible. Reduce min weight or the number of positions. (422)'
+    expect(optimizeErrorMessage(backend, P)).toBe(P)
+    const pinned = backend.replace(' (422)', ' (after pinning 3.0% in short-history holdings) (422)')
+    expect(optimizeErrorMessage(pinned, P)).toBe(pinned)
+    expect(optimizeErrorMessage('The optimizer request failed.', P)).toBe('The optimizer request failed.')
+    expect(optimizeErrorMessage('min_weight (9.0%) × N (12) …', null)).toBe('min_weight (9.0%) × N (12) …')
   })
 })

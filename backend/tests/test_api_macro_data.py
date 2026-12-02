@@ -16,7 +16,7 @@ from app.routers import macro
 
 UTC = timezone.utc
 T = datetime(2026, 11, 25, 12, 0, tzinfo=UTC)
-SLOT = "cons_spx"  # a constituents workbook is tiny, so these tests do not pay for a CY parse
+SLOT = "pmis"  # the PMI workbook is small and fast to parse, so these tests do not pay for a FactSet parse
 BY = "Gunnar Balch"
 
 
@@ -67,7 +67,7 @@ def _revert(client, slot_id, by=BY):
 def _variant(template: bytes, n: int) -> bytes:
     """A valid workbook whose bytes differ per n."""
     wb = load_workbook(BytesIO(template))
-    wb.active["A3"] = f"Sample Company variant {n}"
+    wb.create_sheet("Notes")["A1"] = f"variant {n}"  # a sheet the parser ignores, so each variant stays a valid PMI workbook
     out = BytesIO()
     wb.save(out)
     return out.getvalue()
@@ -87,7 +87,7 @@ def test_data_on_an_empty_database(db_mode, clock, rebuilds, client):
     assert response.status_code == 200
     body = response.json()
     assert [slot["id"] for slot in body["slots"]] == [slot.id for slot in SLOTS]
-    assert len(body["slots"]) == 15
+    assert len(body["slots"]) == 3
     assert body["slots_filled"] == 0
     assert body["serving"] == "snapshot_file"
     assert body["snapshot_built_at"] is None
@@ -97,9 +97,8 @@ def test_data_on_an_empty_database(db_mode, clock, rebuilds, client):
     assert first["versions"] == []
     assert first["gate"] == {"allowed": True, "opens_window": True, "window_closes_at": None, "locked_until": None}
     assert first["can_revert"] is False
-    assert first["filename"] == "CY1.xlsx"
-    assert [slot["market"] for slot in body["slots"][:4]] == [None] * 4
-    assert body["slots"][4]["market"] is not None
+    assert first["filename"] == "FactSet_CY_Pull.xlsx"
+    assert [slot["market"] for slot in body["slots"]] == [None] * 3
     assert rebuilds == []
 
 
@@ -107,7 +106,7 @@ def test_data_on_an_empty_database(db_mode, clock, rebuilds, client):
 
 
 def test_upload_returns_the_slot_and_does_not_rebuild_while_incomplete(db_mode, clock, rebuilds, client, templates):
-    response = _upload(client, SLOT, templates[SLOT], filename="SPXCONS.xlsx")
+    response = _upload(client, SLOT, templates[SLOT], filename="PMIs.xlsx")
 
     assert response.status_code == 201
     slot = response.json()
@@ -116,7 +115,7 @@ def test_upload_returns_the_slot_and_does_not_rebuild_while_incomplete(db_mode, 
     version = slot["versions"][0]
     assert version["live"] is True
     assert version["uploaded_by"] == BY
-    assert version["filename"] == "SPXCONS.xlsx"
+    assert version["filename"] == "PMIs.xlsx"
     assert version["size_bytes"] == len(templates[SLOT])
     assert slot["gate"]["allowed"] is True
     assert slot["gate"]["window_closes_at"] == (T + timedelta(hours=1)).isoformat().replace("+00:00", "Z")
@@ -124,16 +123,16 @@ def test_upload_returns_the_slot_and_does_not_rebuild_while_incomplete(db_mode, 
 
     status = client.get("/macro/data").json()
     assert status["slots_filled"] == 1
-    assert rebuilds == []  # 14 slots are still empty
+    assert rebuilds == []  # 2 slots are still empty
 
 
-def test_the_15th_upload_asks_for_exactly_one_rebuild(db_mode, clock, rebuilds, client, templates):
+def test_the_last_upload_asks_for_exactly_one_rebuild(db_mode, clock, rebuilds, client, templates):
     for index, slot in enumerate(SLOTS, start=1):
         assert _upload(client, slot.id, templates[slot.id]).status_code == 201
-        assert len(rebuilds) == (0 if index < 15 else 1), index
+        assert len(rebuilds) == (0 if index < len(SLOTS) else 1), index
 
     assert rebuilds[0] is not None
-    assert client.get("/macro/data").json()["slots_filled"] == 15
+    assert client.get("/macro/data").json()["slots_filled"] == 3
 
 
 # --------------------------------------------------------------------------- d. upload errors
@@ -268,7 +267,7 @@ def test_data_upload_and_revert_are_503_without_a_database(clock, rebuilds, clie
 
 
 def test_templates_need_no_database(client, templates):
-    response = client.get("/macro/templates/cy1")
+    response = client.get("/macro/templates/factset")
 
     assert response.status_code == 200
 
@@ -277,16 +276,16 @@ def test_templates_need_no_database(client, templates):
 
 
 def test_a_template_is_an_accepted_sample_attachment(client):
-    response = client.get("/macro/templates/cy1")
+    response = client.get("/macro/templates/factset")
 
     assert response.status_code == 200
     assert response.headers["content-type"] == macro.XLSX_MEDIA_TYPE
-    assert "CY1_sample.xlsx" in response.headers["content-disposition"]
+    assert "FactSet_CY_Pull_sample.xlsx" in response.headers["content-disposition"]
     assert "attachment" in response.headers["content-disposition"]
-    assert parse_slot("cy1", response.content).slot_id == "cy1"
+    assert parse_slot("factset", response.content).slot_id == "factset"
 
 
-def test_the_zip_holds_all_15_templates(client):
+def test_the_zip_holds_all_3_templates(client):
     response = client.get("/macro/templates.zip")
 
     assert response.status_code == 200
@@ -295,7 +294,7 @@ def test_the_zip_holds_all_15_templates(client):
     with zipfile.ZipFile(io.BytesIO(response.content)) as archive:
         names = archive.namelist()
         expected = {slot.filename.replace(".xlsx", "_sample.xlsx"): slot for slot in SLOTS}
-        assert len(names) == 15
+        assert len(names) == 3
         assert set(names) == set(expected)
         for name, slot in expected.items():
             assert parse_slot(slot.id, archive.read(name)).slot_id == slot.id

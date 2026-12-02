@@ -20,6 +20,7 @@ import {
   revertText,
   signoffText,
 } from '../lib/macroData'
+import { INSTRUCTIONS_OVERVIEW, SLOT_INSTRUCTIONS } from '../lib/macroInstructions'
 import { DownloadIcon } from './DownloadIcon'
 import { Tooltip } from './Tooltip'
 
@@ -43,9 +44,8 @@ const SMALL_BUTTON =
   'text-xs font-medium px-3 py-1.5 rounded-[var(--radius-btn)] bg-brand-surface border border-brand-border text-[var(--color-muted)] hover:bg-brand-border hover:text-foreground disabled:opacity-50 disabled:cursor-not-allowed'
 
 const GROUPS: { heading: string; includes: (slot: MacroSlot) => boolean }[] = [
-  { heading: 'Earnings estimates · FactSet', includes: (slot) => slot.id === 'cy1' || slot.id === 'cy2' },
+  { heading: 'Earnings estimates and ETF holdings · FactSet', includes: (slot) => slot.id === 'factset' },
   { heading: 'Macro series · Bloomberg, S&P Global', includes: (slot) => slot.id === 'macro' || slot.id === 'pmis' },
-  { heading: 'ETF holdings · FactSet', includes: (slot) => slot.id.startsWith('cons_') },
 ]
 
 interface RowState {
@@ -287,7 +287,7 @@ function DialogBody({ onClose, onSnapshotChanged }: Omit<MacroDataDialogProps, '
             Templates with the real layout and made-up numbers. Fill them from your FactSet, Bloomberg and S&P Global
             exports.
           </p>
-          <Tooltip label="Download templates for all 15 files: the real layout with made-up numbers">
+          <Tooltip label="Download templates for all 3 files: the real layout with made-up numbers">
             <a href={macroTemplatesZipUrl()} download className={LINK_BUTTON}>
               <DownloadIcon />
               <span>Sample data</span>
@@ -337,6 +337,7 @@ function DialogBody({ onClose, onSnapshotChanged }: Omit<MacroDataDialogProps, '
               {pricesText !== null && <p className="text-xs text-[var(--color-muted)] mt-0.5">{pricesText}</p>}
             </div>
 
+            <p className="text-xs text-[var(--color-muted)] mb-3">{INSTRUCTIONS_OVERVIEW}</p>
             {GROUPS.map((group) => {
               const slots = data.slots.filter(group.includes)
               if (slots.length === 0) return null
@@ -376,6 +377,8 @@ interface SlotRowProps {
 function SlotRow({ slot, state, onFiles, onRevert }: SlotRowProps): JSX.Element {
   const [dragOver, setDragOver] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
+  const [howOpen, setHowOpen] = useState(false)
+  const how = SLOT_INSTRUCTIONS[slot.id]
   // The live version the first click was made against, so a change to the row cancels the confirmation.
   const [confirmingFor, setConfirmingFor] = useState<number | null>(null)
   const input = useRef<HTMLInputElement>(null)
@@ -491,7 +494,7 @@ function SlotRow({ slot, state, onFiles, onRevert }: SlotRowProps): JSX.Element 
               {dropZone}
             </Tooltip>
           ) : (
-            <Tooltip label="Upload a new version of this file. The page rebuilds once all 15 files are in" block>
+            <Tooltip label="Upload a new version of this file. The page rebuilds once all 3 files are in" block>
               {dropZone}
             </Tooltip>
           )}
@@ -528,6 +531,18 @@ function SlotRow({ slot, state, onFiles, onRevert }: SlotRowProps): JSX.Element 
         ) : (
           <Tooltip label="Put the previous version back. You can do this at any time">{revertButton}</Tooltip>
         )}
+        {how !== undefined && (
+          <Tooltip label="Show step-by-step instructions for getting this file">
+            <button
+              type="button"
+              aria-expanded={howOpen}
+              onClick={() => setHowOpen((value) => !value)}
+              className={SMALL_BUTTON}
+            >
+              How to get it
+            </button>
+          </Tooltip>
+        )}
         <Tooltip label="Show every stored version of this file">
           <button
             type="button"
@@ -551,6 +566,15 @@ function SlotRow({ slot, state, onFiles, onRevert }: SlotRowProps): JSX.Element 
             </li>
           ))}
         </ul>
+      )}
+      {howOpen && how !== undefined && (
+        <div className="mt-2 text-xs text-[var(--color-muted)]">
+          <p className="font-semibold text-foreground">{how.where}</p>
+          <ol className="list-decimal ml-5 mt-1 flex flex-col gap-0.5">
+            {how.steps.map((step) => <li key={step}>{step}</li>)}
+          </ol>
+          <p className="mt-1">{how.note}</p>
+        </div>
       )}
     </div>
   )

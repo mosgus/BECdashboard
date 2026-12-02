@@ -1,6 +1,6 @@
 import type { MacroDataStatus, MacroGate, MacroVersion } from '../api/client'
 
-const SLOT_COUNT = 15
+const SLOT_COUNT = 3
 
 function parts(iso: string, timeZone: string | undefined, withTime: boolean): Record<string, string> {
   const formatter = new Intl.DateTimeFormat('en-GB', {
@@ -64,7 +64,7 @@ export function buildStatusText(status: MacroDataStatus, timeZone?: string): str
     return `The last rebuild failed (${formatDateTime(build.started_at, timeZone)}): ${build.error ?? 'no error message was recorded'}. The page still shows the previous data.`
   }
   if (status.slots_filled < SLOT_COUNT) {
-    return `${status.slots_filled} of ${SLOT_COUNT} files uploaded. The page shows the 9 Nov snapshot until all ${SLOT_COUNT} are in.`
+    return `${status.slots_filled} of ${SLOT_COUNT} files uploaded. The page shows the 30 Nov snapshot until all ${SLOT_COUNT} are in.`
   }
   if (status.serving === 'uploads' && status.snapshot_built_at !== null) {
     return `Page built from the uploaded files on ${formatDateTime(status.snapshot_built_at, timeZone)}.`

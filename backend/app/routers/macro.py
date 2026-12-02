@@ -160,8 +160,8 @@ def _newest_snapshot_built_at() -> datetime | None:
 
 
 def _rebuild_if_complete() -> None:
-    """request_rebuild(None) schedules a run that finds nothing to build, so ask only once all 15 slots
-    have a live file."""
+    """request_rebuild(None) schedules a run that finds nothing to build, so ask only once every slot
+    has a live file."""
     key = current_inputs_key()
     if key is not None:
         request_rebuild(key)
@@ -240,7 +240,7 @@ def _attachment(body: bytes, media_type: str, filename: str) -> Response:
 
 @lru_cache(maxsize=len(SLOTS))
 def _template(slot_id: str) -> bytes:
-    # Cached: all 15 take about 0.8 s locally and about 8 s on Render, and a template never changes.
+    # Cached: the FactSet one takes about 0.4 s locally and several seconds on Render, and a template never changes.
     return template_workbook(slot_id)
 
 

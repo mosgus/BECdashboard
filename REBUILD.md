@@ -1438,6 +1438,38 @@ Weight-based portfolios keep the dilute-to-make-room form.
   - **Trades (Add, Sell, Cash edits on `/portfolios`) are computation, not display.** They write the shares and cash dollars that every analysis tab reads. If they priced live, Apply would again trade at a different price than Sell does.
   - **Cost, accepted:** on Holdings, intraday, Price × Shares ≠ Weight %. The Weight and Price tooltips say which price each one uses.
 
+**Macro: coworker's 2026-11-30 update (decided 2026-12-02; contracts 0216–0218).** The scorecard project was reissued as
+`reference files/new integration/Market Scorecards/`. The 11-09 copy is gone, and our port is now the baseline for comparison. What changed:
+- **Countries scorecard (ported now).**
+  - Earnings Revisions and Earnings Breadth blend CY1 and CY2 by `cy1_weight`, the share of CY1's year still ahead.
+    Breadth also drops its 4-week smoothing.
+  - The econ `QUOTED`/`MISSING`/`NOTES` dictionaries have new Bloomberg tickers and notes.
+  - The 13 FactSet inputs (CY1, CY2 and 11 holdings files) become one add-in workbook, `FactSet_CY_Pull.xlsx`.
+    The Data dialog goes from 15 slots to 3: `factset`, `macro`, `pmis`.
+  - A research pass confirmed that our port, with exactly these patches, reproduces his 30 Nov econ cards: 0 of 99 cells differ.
+- **Sectors & Themes, a new module: deferred as its own project (Gunnar).** It replicates Bloomberg Intelligence's sector rotation
+  and GS theme baskets. It depends on 5 one-time Bloomberg archive workbooks that no script regenerates. It also dates its
+  "today" snapshot from file modification times, which an upload loses, so that part needs a redesign before any port.
+- **The old slots are purged, not migrated (Gunnar: production never received uploads).** `slot_id` is a free string, so rows
+  under old ids are just never read again.
+- **The Bloomberg macro upload must be a values copy.** His Live workbook parses "successfully" while silently losing
+  each series' first row, so 0217 refuses any macro workbook containing formulas. The FactSet pull and `PMIs.xlsx` are
+  read through their cached values by design, exactly as his code does.
+- **Data-dialog instructions** come from his Technical Guide §4 (0218). Since 0219 they come from his Quick Start, which settles the
+  values-copy step that 0218 had inferred.
+- **Exact-match checks remain planner-run.** Price Breadth, and anything that depends on it, can only be compared if he supplies
+  `code/scorecard/prices_cache.pkl`, which was not in the drop.
+- **Market Scorecards 2 (2026-12-02 reissue, adopted by contract 0219).** The scoring code is unchanged:
+  `scorecard.py`, `factset_pull.py` and `charts.py` are byte-identical, so 0216 and 0217 stand. On the new drop's inputs with
+  today = 2026-12-02, our port's econ cards are identical to his output, and so are the equity cells, matched by market. Only Price
+  Breadth differs, and because rows are sorted by the composite, U.K. and Japan swap places.
+  - **PMIs are now a values copy** (`saved pulls/PMIs_Values_<date>.xlsx`), and his run stops on formulas. 0219 adds the same guard to
+    our `pmis` slot.
+  - The macro copy is renamed to `Bloomberg_Macro_Data_Values_<date>.xlsx`.
+  - **The values-copy procedure is now documented** in his `Market_Scorecards_Quick_Start.pdf`, so it is no longer inferred:
+    File > Save As with the dated name into `saved pulls`, then in the copy, on each tab, corner square, Ctrl+C,
+    Home > Paste > Paste Values, Save. The Data dialog uses this wording.
+
 **Historical Optimize: Min/Max weight are whole-portfolio shares (Gunnar, 2026-12-01; contract 0214).** The backend
 applies `min_weight`/`max_weight` to the invested sleeve, but the trade table shows whole-portfolio weights, cash included.
 So with 44.8% cash a 5% min displayed as 2.8%: SETM was exactly 5.000% of the $378,749 invested. The frontend now

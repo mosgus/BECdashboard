@@ -1,11 +1,13 @@
-from datetime import date
+from datetime import date, datetime, timedelta
 from io import BytesIO
 
 import pandas as pd
 import pytest
 from openpyxl import load_workbook
 
+from app.macro_equity import load_constituents
 from app.macro_inputs import (
+    HEADS,
     MARKETS,
     SLOTS,
     TEMPLATE_END,
@@ -40,15 +42,10 @@ def _rejection(slot_id: str, content: bytes) -> MacroInputError:
     return info.value
 
 
-def test_there_are_fifteen_slots_in_contract_order():
-    assert SLOT_IDS == ["cy1", "cy2", "macro", "pmis"] + [
-        f"cons_{prefix.lower()}" for _label, _tab, prefix in MARKETS.values()
-    ]
-    assert [slot.market for slot in SLOTS[4:]] == list(MARKETS)
-    assert [slot.filename for slot in SLOTS[:4]] == [
-        "CY1.xlsx", "CY2.xlsx", "Bloomberg_Macro_Data_Values.xlsx", "PMIs.xlsx"]
-    assert SLOTS[6].filename == "EWUCONS.xlsx"
-    assert SLOTS[4].label == "U.S. holdings (SPX)"
+def test_there_are_three_slots_in_contract_order():
+    assert SLOT_IDS == ["factset", "macro", "pmis"]
+    assert [slot.filename for slot in SLOTS] == ["FactSet_CY_Pull.xlsx", "Bloomberg_Macro_Data.xlsx", "PMIs.xlsx"]
+    assert [slot.market for slot in SLOTS] == [None, None, None]
 
 
 def test_template_end_is_a_friday():
@@ -60,20 +57,28 @@ def test_every_template_parses(templates, slot_id):
     parsed = parse_slot(slot_id, templates[slot_id])
 
     expected = {
-        "cy1": TEMPLATE_END, "cy2": TEMPLATE_END, "macro": date(2026, 10, 31), "pmis": date(2026, 10, 1),
-    }.get(slot_id)
+        "factset": TEMPLATE_END + timedelta(days=3), "macro": date(2026, 10, 31), "pmis": date(2026, 10, 1),
+    }[slot_id]
     assert parsed.slot_id == slot_id
     assert parsed.data_through == expected
 
 
 def test_template_frames_have_the_shapes_the_scorecard_reads(templates):
-    cy = parse_slot("cy1", templates["cy1"]).frames
-    assert set(cy) == {tab for _label, tab, _prefix in MARKETS.values()}
-    assert list(cy["SPY-USA"].columns)[:2] == ["Date", "EPS"]
-    assert cy["SPY-USA"]["Date"].iloc[0] == "30 Oct '26"  # text, newest first
-    assert cy["SPY-USA"]["Date"].iloc[-1] == "01 Jan '16"
-    assert (cy["SPY-USA"]["EPS"] > 0).all()
-    assert cy["SPY-USA"]["PE (x)"].between(10, 30).all()
+    factset = parse_slot("factset", templates["factset"]).frames
+    tabs = [tab for _label, tab in MARKETS.values()]
+    assert set(factset) == {f"{kind}|{tab}" for tab in tabs for kind in ("CY1", "CY2", "holdings")}
+    assert len(factset) == 33
+    cy1 = factset["CY1|SPY-US"]
+    assert cy1.columns.tolist() == ["Date", "EPS", "PE (x)", "Num of Cos Up", "Num of Cos Down", "Num of Cos Unch"]
+    assert cy1["Date"].iloc[0] == pd.Timestamp("2026-11-02")  # newest first; the LATEST row is the newest
+    assert cy1["Date"].iloc[1] == pd.Timestamp(TEMPLATE_END)
+    assert cy1["Date"].iloc[-1] == pd.Timestamp("2016-01-01")
+    assert (cy1["EPS"] > 0).all()
+    assert cy1["PE (x)"].between(10, 30).all()
+    holdings = factset["holdings|EWJ-US"]
+    assert holdings.columns.tolist() == ["id", "ticker"]
+    assert len(holdings) == 20
+    assert holdings["ticker"].iloc[0] == "SAMPLE1-JP"
 
     macro = parse_slot("macro", templates["macro"]).frames
     assert list(macro) == ["Consumer Sentiment", "Housing Permits YoY", "GDP YoY", "Retail Sales YoY",
@@ -90,17 +95,25 @@ def test_template_frames_have_the_shapes_the_scorecard_reads(templates):
     assert values.iloc[:-1].stack().between(40, 60).all()
     assert values.iloc[-1].isna().all()
 
-    holdings = parse_slot("cons_ewj", templates["cons_ewj"]).frames["holdings"]
-    assert list(holdings.columns)[1:] == ["EQ %Port", "Ticker"]
-    assert holdings.iat[0, 0] == "Total (Count: 20)"
-    assert len(holdings) == 21
-    assert holdings["Ticker"].iloc[1] == "SAMPLE1-JP"
+
+def test_pe_is_rebuilt_from_the_forward_figures(templates):
+    row = next(load_workbook(BytesIO(templates["factset"]), data_only=True)["SPY-US"].iter_rows(min_row=2, max_row=2))
+    values = {cell.column_letter: cell.value for cell in row}
+    fwd_eps, fwd_pe, eps_cy1 = values["B"], values["C"], values["D"]  # FWD_EPS, FWD_PE, EPS_CY1
+    assert values["A"] == datetime(2016, 1, 1)
+
+    frame = parse_slot("factset", templates["factset"]).frames["CY1|SPY-US"]
+
+    oldest = frame.iloc[-1]  # newest first, so the first sheet row is the last frame row
+    assert oldest["Date"] == pd.Timestamp("2016-01-01")
+    assert oldest["EPS"] == eps_cy1
+    assert oldest["PE (x)"] == fwd_eps * fwd_pe / eps_cy1
 
 
 def test_templates_are_reproducible():
-    first = parse_slot("cy1", template_workbook("cy1")).frames["EWT-USA"]
-    second = parse_slot("cy1", template_workbook("cy1")).frames["EWT-USA"]
-    other = parse_slot("cy2", template_workbook("cy2")).frames["EWT-USA"]
+    first = parse_slot("factset", template_workbook("factset")).frames["CY1|EWT-US"]
+    second = parse_slot("factset", template_workbook("factset")).frames["CY1|EWT-US"]
+    other = parse_slot("factset", template_workbook("factset")).frames["CY2|EWT-US"]
 
     assert first.equals(second)
     assert not first.equals(other)
@@ -109,41 +122,43 @@ def test_templates_are_reproducible():
 def test_parse_inputs_assembles_everything(templates):
     inputs = parse_inputs(templates)
 
+    tabs = [tab for _label, tab in MARKETS.values()]
     assert isinstance(inputs, MacroInputs)
-    assert len(inputs.cy1) == 11 and len(inputs.cy2) == 11
+    assert list(inputs.cy1) == tabs and list(inputs.cy2) == tabs
+    assert inputs.cy1["EWC-US"].columns[1] == "EPS"
     assert len(inputs.macro) == 6
     assert len(inputs.pmis) == 2
     assert list(inputs.constituents) == list(MARKETS)
-    assert all(isinstance(frame, pd.DataFrame) for frame in inputs.constituents.values())
+    assert all(frame.columns.tolist() == ["id", "ticker"] for frame in inputs.constituents.values())
 
 
 def test_parse_inputs_names_the_missing_slot(templates):
-    files = {slot_id: content for slot_id, content in templates.items() if slot_id != "cons_ewt"}
-
-    with pytest.raises(MacroInputError) as info:
-        parse_inputs(files)
-
-    assert info.value.slot_id == "cons_ewt"
-    assert str(info.value) == "No file uploaded for Taiwan holdings (EWT)"
-
-
-def test_parse_inputs_reports_the_first_bad_file(templates):
-    files = templates | {"pmis": b"hello", "cons_ewj": templates["cons_spx"]}
+    files = {slot_id: content for slot_id, content in templates.items() if slot_id != "pmis"}
 
     with pytest.raises(MacroInputError) as info:
         parse_inputs(files)
 
     assert info.value.slot_id == "pmis"
+    assert str(info.value) == "No file uploaded for S&P Global PMIs"
+
+
+def test_parse_inputs_reports_the_first_bad_file(templates):
+    files = templates | {"pmis": b"hello", "macro": templates["pmis"]}
+
+    with pytest.raises(MacroInputError) as info:
+        parse_inputs(files)
+
+    assert info.value.slot_id == "macro"
 
 
 def test_unknown_slot_is_a_key_error(templates):
     with pytest.raises(KeyError):
-        parse_slot("cy3", templates["cy1"])
+        parse_slot("cy3", templates["factset"])
 
 
 def test_non_xlsx_bytes_are_rejected_without_leaking_internals(templates):
     for content in (b"hello", b"", b"PK\x03\x04 but not a real zip"):
-        message = str(_rejection("cy1", content))
+        message = str(_rejection("factset", content))
         assert ".xlsx" in message
         assert "Error" not in message and "Traceback" not in message
 
@@ -158,35 +173,126 @@ def test_a_zip_that_is_not_a_workbook_is_rejected():
     assert ".xlsx" in str(_rejection("pmis", buffer.getvalue()))
 
 
-def test_cy_without_a_market_tab(templates):
-    content = _edit(templates["cy1"], lambda wb: wb.remove(wb["EWT-USA"]))
+def test_factset_without_a_market_tab(templates):
+    content = _edit(templates["factset"], lambda wb: wb.__delitem__("EWT-US"))
 
-    assert "EWT-USA" in str(_rejection("cy1", content))
+    message = str(_rejection("factset", content))
+
+    assert message == "FactSet CY pull (estimates and ETF holdings): missing sheet 'EWT-US'."
 
 
-def test_cy_with_a_renamed_header(templates):
+def test_factset_with_a_renamed_header(templates):
     def rename(wb):
-        wb["EWG-USA"]["D3"] = "P/E"
+        wb["EWG-US"]["D1"] = "EPS_CY"
 
-    message = str(_rejection("cy2", _edit(templates["cy2"], rename)))
+    message = str(_rejection("factset", _edit(templates["factset"], rename)))
 
-    assert "PE (x)" in message and "EWG-USA" in message
-
-
-def test_cy_tab_without_a_usable_row(templates):
-    def ruin_dates(wb):
-        for row in wb["EWQ-USA"].iter_rows(min_row=4, max_col=1):
-            row[0].value = "2026-10-30"
-
-    message = str(_rejection("cy1", _edit(templates["cy1"], ruin_dates)))
-
-    assert "EWQ-USA" in message
+    assert message == "FactSet CY pull (estimates and ETF holdings): sheet 'EWG-US' has no 'EPS_CY1' column in row 1."
 
 
-def test_cy_ignores_extra_tabs(templates):
-    content = _edit(templates["cy1"], lambda wb: wb.create_sheet("Notes"))
+def test_factset_names_every_missing_header(templates):
+    def rename(wb):
+        wb["EWG-US"]["B1"] = None
+        wb["EWG-US"]["K1"] = "x"
 
-    assert set(parse_slot("cy1", content).frames) == {tab for _l, tab, _p in MARKETS.values()}
+    message = str(_rejection("factset", _edit(templates["factset"], rename)))
+
+    assert message == ("FactSet CY pull (estimates and ETF holdings): sheet 'EWG-US' has no "
+                       "'FWD_EPS', 'UNCH_CY2' column in row 1.")
+
+
+def test_factset_without_a_tickers_header(templates):
+    def blank(wb):
+        wb["SPY-US"]["M1"] = None
+
+    message = str(_rejection("factset", _edit(templates["factset"], blank)))
+
+    assert message == "FactSet CY pull (estimates and ETF holdings): sheet 'SPY-US' has no 'Tickers' column (ETF holdings)."
+
+
+def test_factset_tickers_header_is_matched_case_insensitively_and_trimmed(templates):
+    def shout(wb):
+        wb["SPY-US"]["M1"] = "  TICKERS "
+
+    holdings = parse_slot("factset", _edit(templates["factset"], shout)).frames["holdings|SPY-US"]
+
+    assert len(holdings) == 20 and holdings["ticker"].iloc[0] == "SAMPLE1-US"
+
+
+def test_factset_tab_without_its_identifier_in_a1(templates):
+    def rename(wb):
+        wb["SPY-US"]["A1"] = "SPY"
+
+    message = str(_rejection("factset", _edit(templates["factset"], rename)))
+
+    assert message == ("FactSet CY pull (estimates and ETF holdings): sheet 'SPY-US' must hold its FactSet "
+                       "identifier 'SPY-US' in cell A1.")
+
+
+def test_factset_tab_without_a_numeric_eps_names_the_refresh(templates):
+    def blank(wb):
+        ws = wb["EWC-US"]
+        for row in ws.iter_rows(min_row=2, min_col=4, max_col=4):  # EPS_CY1
+            row[0].value = None
+        ws["Q2"] = None  # EPS_CY1_LATEST: a #Calc'd pull has no usable latest row either
+
+    message = str(_rejection("factset", _edit(templates["factset"], blank)))
+
+    assert message == ("FactSet CY pull (estimates and ETF holdings): sheet 'EWC-US' has no dated row with a numeric "
+                       "EPS_CY1. If the file was saved before the FactSet refresh finished, refresh it, wait until no "
+                       "cell shows #Calc, and save again.")
+
+
+def test_factset_tab_without_a_yahoo_mappable_holding(templates):
+    def cash_only(wb):
+        for row in wb["EWJ-US"].iter_rows(min_row=2, min_col=13, max_col=13):
+            row[0].value = "-"
+
+    message = str(_rejection("factset", _edit(templates["factset"], cash_only)))
+
+    assert message == ("FactSet CY pull (estimates and ETF holdings): sheet 'EWJ-US' has no holding with a ticker "
+                       "that maps to a Yahoo symbol.")
+
+
+def test_factset_ignores_extra_tabs(templates):
+    content = _edit(templates["factset"], lambda wb: wb.create_sheet("Notes"))
+
+    assert len(parse_slot("factset", content).frames) == 33
+
+
+def test_factset_latest_row_is_only_appended_when_newer(templates):
+    def stale(wb):
+        wb["SPY-US"]["N2"] = datetime(2026, 10, 1)  # older than the last weekly row
+
+    frames = parse_slot("factset", _edit(templates["factset"], stale)).frames
+
+    assert frames["CY1|SPY-US"]["Date"].iloc[0] == pd.Timestamp(TEMPLATE_END)
+    assert frames["CY1|EWC-US"]["Date"].iloc[0] == pd.Timestamp("2026-11-02")
+
+
+def test_factset_accepts_excel_serial_dates(templates):
+    def serials(wb):
+        ws = wb["SPY-US"]
+        for row in ws.iter_rows(min_row=2, min_col=1, max_col=1):
+            row[0].value = (row[0].value - datetime(1899, 12, 30)).days
+            row[0].number_format = "General"
+
+    frames = parse_slot("factset", _edit(templates["factset"], serials)).frames
+
+    assert frames["CY1|SPY-US"].equals(parse_slot("factset", templates["factset"]).frames["CY1|SPY-US"])
+
+
+def test_factset_holdings_drop_blank_and_padding_ids(templates):
+    def pad(wb):
+        ws = wb["SPY-US"]
+        ws["L22"], ws["M22"] = "#N/A", "x-US"
+        ws["L23"], ws["M23"] = None, "y-US"
+        ws["L24"], ws["M24"] = "NOTICKER", None  # an id whose ticker formula is missing keeps its row
+
+    holdings = parse_slot("factset", _edit(templates["factset"], pad)).frames["holdings|SPY-US"]
+
+    assert len(holdings) == 21
+    assert holdings["id"].iloc[-1] == "NOTICKER" and pd.isna(holdings["ticker"].iloc[-1])
 
 
 def test_macro_without_a_sheet(templates):
@@ -263,78 +369,6 @@ def test_pmis_china_matches_any_column_starting_with_china(templates):
     assert parse_slot("pmis", _edit(templates["pmis"], rename)).data_through == date(2026, 10, 1)
 
 
-def test_constituents_from_the_wrong_market(templates):
-    message = str(_rejection("cons_ewj", templates["cons_spx"]))
-
-    assert "Japan" in message and "EWJ" in message
-
-
-def test_germany_holdings_do_not_pass_as_the_eurozone(templates):
-    message = str(_rejection("cons_ezu", templates["cons_ewg"]))
-
-    assert "Eurozone" in message
-
-
-def test_a_germany_only_workbook_fails_the_eurozone_slot():
-    def all_german(wb):
-        ws = wb.active
-        for row in ws.iter_rows(min_row=3, min_col=3, max_col=3):
-            row[0].value = row[0].value.rsplit("-", 1)[0] + "-DE"
-
-    content = _edit(template_workbook("cons_ezu"), all_german)
-
-    assert "Eurozone" in str(_rejection("cons_ezu", content))
-
-
-def test_each_constituents_template_passes_only_its_own_slot(templates):
-    cons = [slot for slot in SLOTS if slot.market]
-    for template in cons:
-        for target in cons:
-            if template.id == target.id:
-                continue
-            with pytest.raises(MacroInputError):
-                parse_slot(target.id, templates[template.id])
-
-
-def test_the_eurozone_template_is_spread_over_four_countries(templates):
-    tickers = parse_slot("cons_ezu", templates["cons_ezu"]).frames["holdings"]["Ticker"].iloc[1:]
-
-    assert set(tickers.str[-2:]) == {"FR", "DE", "IT", "NL"}
-
-
-def test_china_template_maps_to_yahoo_symbols(templates):
-    tickers = parse_slot("cons_mchi", templates["cons_mchi"]).frames["holdings"]["Ticker"].iloc[1:]
-
-    assert all(yahoo_ticker(t) for t in tickers)
-    assert {t.rsplit("-", 1)[1] for t in tickers} == {"CN", "HK"}
-    assert {yahoo_ticker(t)[-3:] for t in tickers} == {".SS", ".SZ", ".HK"}
-
-
-def test_constituents_third_column_must_be_ticker(templates):
-    def rename(wb):
-        wb.active["C1"] = "Symbol"
-
-    message = str(_rejection("cons_ewj", _edit(templates["cons_ewj"], rename)))
-
-    assert "Ticker" in message
-
-
-def test_constituents_need_a_yahoo_mappable_ticker(templates):
-    def cash_only(wb):
-        for row in wb.active.iter_rows(min_row=3, min_col=3, max_col=3):
-            row[0].value = "-"
-
-    message = str(_rejection("cons_ewj", _edit(templates["cons_ewj"], cash_only)))
-
-    assert "Yahoo" in message
-
-
-def test_pmis_workbook_in_the_cy_slot(templates):
-    message = str(_rejection("cy1", templates["pmis"]))
-
-    assert "SPY-USA" in message
-
-
 @pytest.mark.parametrize("code, expected", [
     ("8306-JP", "8306.T"),
     ("BRK.B-US", "BRK-B"),
@@ -350,3 +384,74 @@ def test_pmis_workbook_in_the_cy_slot(templates):
 ])
 def test_yahoo_ticker(code, expected):
     assert yahoo_ticker(code) == expected
+
+
+def test_the_live_macro_workbook_is_refused_for_its_formulas(templates):
+    def live(wb):
+        wb["Series Descriptions"]["A2"] = '=BDH("X","PX_LAST")'  # a sheet the scorecard never reads is scanned too
+
+    message = str(_rejection("macro", _edit(templates["macro"], live)))
+
+    assert message == (
+        "Bloomberg macro series: this workbook still contains formulas, so it looks like the live Bloomberg sheet. "
+        "Open it at the terminal, let it refresh, then save a values copy (copy each sheet, Paste Special > Values) "
+        "and upload that.")
+
+
+def test_a_text_cell_that_merely_contains_an_equals_sign_is_not_a_formula(templates):
+    def text(wb):
+        wb["Series Descriptions"]["A2"] = "CPI = prices"
+
+    assert parse_slot("macro", _edit(templates["macro"], text)).data_through == date(2026, 10, 31)
+
+
+def test_pmis_data_through_ignores_prefilled_future_dates(templates):
+    def prefill(wb):
+        for ws in wb.worksheets:
+            for month in pd.date_range("2026-11-01", "2027-12-01", freq="MS"):
+                ws.append([month.to_pydatetime()])  # a date and blank country cells, like the real export
+
+    assert parse_slot("pmis", _edit(templates["pmis"], prefill)).data_through == date(2026, 10, 1)
+
+
+def test_pmis_data_through_counts_only_the_columns_the_scorecard_reads(templates):
+    def global_only(wb):
+        ws = wb["All PMIs"]
+        header = [c.value for c in ws[1]]
+        ws.append([datetime(2027, 1, 1), *([51.0] + [None] * (len(header) - 2))])  # only the "Global" column
+
+    assert parse_slot("pmis", _edit(templates["pmis"], global_only)).data_through == date(2026, 10, 1)
+
+
+def test_pmis_data_through_follows_a_new_value(templates):
+    def newer(wb):
+        ws = wb["All Services PMIs"]
+        header = [c.value for c in ws[1]]
+        row = [datetime(2026, 11, 1)] + [None] * (len(header) - 1)
+        row[header.index("Japan")] = 49.5
+        ws.append(row)
+
+    assert parse_slot("pmis", _edit(templates["pmis"], newer)).data_through == date(2026, 11, 1)
+
+
+def test_load_constituents_returns_sorted_yahoo_symbols(templates):
+    inputs = parse_inputs(templates)
+
+    for key in MARKETS:
+        symbols = load_constituents(inputs, key)
+        assert symbols and symbols == sorted(symbols)
+        assert all(yahoo_ticker(code) in symbols for code in inputs.constituents[key]["ticker"])
+
+    assert {s[-3:] for s in load_constituents(inputs, "CN")} == {".SS", ".SZ", ".HK"}
+    assert {s.rsplit(".", 1)[-1] for s in load_constituents(inputs, "EZ")} == {"PA", "DE", "MI", "AS"}
+
+
+def test_the_pmis_workbook_in_the_factset_slot(templates):
+    message = str(_rejection("factset", templates["pmis"]))
+
+    assert "missing sheets 'SPY-US'" in message
+
+
+def test_heads_are_the_ten_codes_the_pull_carries():
+    assert HEADS == ["FWD_EPS", "FWD_PE", "EPS_CY1", "EPS_CY2", "UP_CY1", "DOWN_CY1", "UNCH_CY1",
+                     "UP_CY2", "DOWN_CY2", "UNCH_CY2"]

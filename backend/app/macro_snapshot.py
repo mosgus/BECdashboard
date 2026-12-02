@@ -126,7 +126,8 @@ def cell_tooltip(col: str, d: dict, row: pd.Series, thr: dict) -> str:
         base = (f"Fwd EPS CY1: 4w {m['eps_chg_4w_cy1']:+.1%}, 13w {m['eps_chg_13w_cy1']:+.1%} | "
                 f"CY2: 4w {m['eps_chg_4w_cy2']:+.1%}, 13w {m['eps_chg_13w_cy2']:+.1%}")
     else:
-        base = f"Net share of companies revised up minus down (4w avg): CY1 {m['net_cy1']:+.0%} | CY2 {m['net_cy2']:+.0%}"
+        base = (f"Net share of companies revised up minus down (1-month window): CY1 {m['net_cy1']:+.0%} | "
+                f"CY2 {m['net_cy2']:+.0%}, weighted toward the next 12 months")
     lo, hi = thr[col]
     basis = "" if col in FIXED_THRESHOLDS else " (group history)"
     return f"{base} | Green ≥ {FMT[col](hi)}, red ≤ {FMT[col](lo)}{basis}"
@@ -181,13 +182,13 @@ METRICS = [  # panel definitions
          sub="S&P Global, monthly. Above 50 = expansion, below 50 = contraction"),
     dict(id="rev", key="Earnings momentum", title="Earnings revisions momentum", decimals=1, suffix="%", rebase=False,
          baseline=0, monthly=False, signed=True,
-         sub="Avg. % change in forward EPS over 4 and 13 weeks (CY1 and CY2)"),
+         sub="Avg. % change in forward EPS over 4 and 13 weeks (CY1 and CY2, weighted to the next 12 months)"),
     dict(id="pxbr", key="Price Breadth", title="Price Breadth", decimals=0, suffix="%", rebase=False, baseline=50,
          monthly=False, signed=False,
          sub="% of constituents trading above their 200-day moving average"),
     dict(id="ebr", key="Earnings Breadth", title="Earnings Breadth", decimals=0, suffix="%", rebase=False, baseline=0,
          monthly=False, signed=True,
-         sub="Net % of companies with forward EPS revised up vs. down (4w avg, CY1/CY2)"),
+         sub="Net % of companies with forward EPS revised up vs. down (1-month window, CY1/CY2 weighted to the next 12 months)"),
 ]
 FLAG_CODE = {"US": "us", "CA": "ca", "UK": "gb", "EZ": "eu", "DE": "de", "FR": "fr", "JP": "jp",
              "CN": "cn", "BR": "br", "KR": "kr", "TW": "tw"}

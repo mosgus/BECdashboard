@@ -161,7 +161,7 @@ def _store_snapshot(key: str, body: bytes = STORED_BODY) -> int:
 
 
 def _fill_every_slot() -> None:
-    """A live upload for each of the 15 slots, written straight to the table (the key only needs ids)."""
+    """A live upload for each slot, written straight to the table (the key only needs ids)."""
     with session() as db:
         for slot in SLOTS:
             db.add(MacroUpload(slot_id=slot.id, filename=slot.filename, content=b"x", size_bytes=1,
