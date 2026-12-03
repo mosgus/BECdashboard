@@ -1,5 +1,8 @@
 # Rebuild Plan
 
+> **Branches (December 2026):** this rewrite is now `main`, and the old pre-rebuild app is kept on `legacy`. Everywhere below
+> that says "`main`" for the old app (e.g. "`main`'s thresholds", `git show main:...`), read `legacy`.
+
 Working notes from the planning conversation that led to this branch. Purpose is continuity across chats, not a spec — update it as decisions change instead of treating it as fixed scope. See `README.md` for the current one-page status; this file is the "why" behind it.
 
 ## Why a rebuild instead of an iteration

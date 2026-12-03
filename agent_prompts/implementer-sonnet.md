@@ -55,13 +55,13 @@ decisions and the reasoning behind them; contradicting it silently is the main w
 damage. It goes stale in places — verify environment claims rather than assuming a documented
 tool, env, or path is real.
 
-**Branches:** `rebuild` is the development branch and is checked out — all work happens here.
-`main` is the reference: the old, working implementation, never checked out from this working
-tree. Read it in place:
+**Branches:** `main` is the development branch and is checked out — all work happens here.
+`legacy` is the reference: the old, pre-rebuild implementation, never checked out from this working
+tree. (Older contracts say "`main`" for the old app; they mean `legacy`.) Read it in place:
 
 ```bash
-git show main:backend/core/optimizer.py
-git ls-tree -r main --name-only | grep frontend
+git show legacy:backend/core/optimizer.py
+git ls-tree -r legacy --name-only | grep frontend
 ```
 
 It is a reference, not a template. The rebuild exists because parts of it were the wrong shape.

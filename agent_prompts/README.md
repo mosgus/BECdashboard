@@ -16,16 +16,17 @@ it.
 
 ## Branches
 
-- **`rebuild`** — the development branch. All work happens here.
-- **`main`** — the reference. The old, working implementation. Not checked out, never modified
-  from this working tree.
+- **`main`** — the development branch. All work happens here. (Until December 2026 this was the
+  `rebuild` branch; it became `main` when the rewrite replaced the old app.)
+- **`legacy`** — the reference. The old, pre-rebuild implementation. Not checked out, never modified
+  from this working tree. Older notes and contracts that say "`main`" for the old app mean `legacy`.
 
 Agents read the reference without switching branches:
 
 ```bash
-git show main:backend/core/optimizer.py
-git ls-tree -r main --name-only | grep routers
-git diff main rebuild --stat
+git show legacy:backend/core/optimizer.py
+git ls-tree -r legacy --name-only | grep routers
+git diff legacy main --stat
 ```
 
 

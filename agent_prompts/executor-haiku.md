@@ -65,9 +65,10 @@ that skips a failure gets caught either way — it just costs a round trip first
 
 Also read `REBUILD.md` once at session start for context on what this project is.
 
-**Branches:** `rebuild` is the development branch and is checked out — all work happens here.
-`main` is the reference: the old, working implementation. Never check it out. If a contract
-points you at old code, read it in place with `git show main:path/to/file.py`.
+**Branches:** `main` is the development branch and is checked out — all work happens here.
+`legacy` is the reference: the old, pre-rebuild implementation. Never check it out. If a contract
+points you at old code, read it in place with `git show legacy:path/to/file.py`. (Older contracts
+say "`main`" for the old app; they mean `legacy`.)
 
 ## Stop and report BLOCKED when
 

@@ -133,3 +133,11 @@ input.no-spinners::-webkit-inner-spin-button {
   -webkit-appearance: none;
   margin: 0;
 }
+
+button:not(:disabled) {
+  transition: filter 120ms ease;
+}
+
+button:not(:disabled):hover {
+  filter: brightness(0.94);
+}

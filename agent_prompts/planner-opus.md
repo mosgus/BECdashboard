@@ -160,19 +160,21 @@ is real.
 
 ## Branches
 
-- **`rebuild`** is the development branch. It is checked out. All work happens here.
-- **`main`** is the reference — the old, working implementation. It is never checked out from
-  this working tree and never modified.
+- **`main`** is the development branch. It is checked out. All work happens here. (It was the
+  `rebuild` branch until December 2026, when the rewrite replaced the old app.)
+- **`legacy`** is the reference — the old, pre-rebuild implementation. It is never checked out from
+  this working tree and never modified. Older notes and contracts that say "`main`" for the old app
+  mean `legacy`.
 
 Read the reference in place, without switching branches:
 
 ```bash
-git show main:backend/core/optimizer.py
-git ls-tree -r main --name-only | grep routers
-git diff main rebuild --stat
+git show legacy:backend/core/optimizer.py
+git ls-tree -r legacy --name-only | grep routers
+git diff legacy main --stat
 ```
 
-`main` is a reference, not a template. The rebuild exists because parts of it were the wrong
+`legacy` is a reference, not a template. The rebuild exists because parts of it were the wrong
 shape — say which parts, and why, when you carry something over.
 
 ## How to think
