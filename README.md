@@ -1,162 +1,189 @@
-# Blue Eagle
+# Blue Eagle Capital — Portfolio Dashboard
 
-A portfolio analysis tool: a curated, shared universe of securities on the server, and allocation
-work — portfolios and optimization now, and eventually outlook and risk — in the browser.
+A portfolio analysis and research tool for Blue Eagle Capital. It combines a shared universe of
+securities, per-browser portfolios with optimization, forward models, risk and research tools, and a
+Macro page with country, sector and theme scorecards that are updated weekly from uploaded data.
 
-This is a ground-up rewrite of an earlier implementation, which is kept intact on the `old_prototype` branch.
-The rewrite is well past the exploratory stage: the architecture below is what the app is being made
-production-ready on, not a proposal. `REBUILD.md` carries the reasoning behind every line here,
-including the decisions that were reversed and why.
-
-## Status
-
-These pages ship, all backed by a live deployment on Render.
-
-| page | what works |
+| | |
 |---|---|
-| `/` | Market briefing (Gemini, over stored headlines), news cards and text list, four explanatory entry cards |
-| `/universe` | Add, refresh and delete tickers; filters; charts; CSV and zip export; live quotes and day change; an "updating" note while a sweep runs, then a reload without blanking the table |
-| `/ticker/:symbol` | Price chart with technical indicators and signal states for one universe ticker |
-| `/portfolios` | Portfolios in browser storage, either weight-based or **shares-based** (see below). Create by weight or by shares. CSV import and export, including brokerage-style `ticker,shares` files and the Historical Optimize tab's export |
-| `/portfolios/:id/holdings` | Positions with a Cash row in dollars, plus buy-and-hold value/return charts anchored at today's weights |
-| `/portfolios/:id/optimize` (**Historical Optimize**) | Eight optimizer modes; an in-sample current-vs-optimized comparison with metrics and a %-return chart vs SPY; a "Cash to deploy" slider; a share-and-dollar trade table; CSV export; Apply to portfolio |
-| `/portfolios/:id/outlook` (**Forward Models**) | **CAPM Allocation** sub-tab: expected returns with per-holding conviction views, Current vs Target statistics, a sized trade table with dollar VaR, a risk-vs-return chart with the Capital Allocation Line, CSV export, and Apply. The Monte Carlo and Forecast sub-tabs are placeholders |
-| `/ops` | System health, job-run history, a **Force update** button that runs the universe sweep now, theme selector |
+| **Live app** | https://blueeaglecapital.onrender.com |
+| **Backend API** | https://blue-eagle-backend.onrender.com (interactive docs at `/docs`) |
+| **Hosting** | Render: https://dashboard.render.com (backend, frontend and Postgres, in one account) |
+| **Repository** | https://github.com/mosgus/BECdashboard (branch `main`) |
 
-Chrome on every page: a scrolling ticker strip, a backend status indicator, and light/dark theming
-off a single attribute.
+The code is a ground-up rewrite of an earlier prototype. The prototype is kept, frozen and
+unmaintained, on the `old_prototype` branch. `REBUILD.md` is the decision log: the reasoning behind
+every design choice in this README, including the choices that were reversed.
 
-**Shares-based portfolios (contracts 0129–0137, finished 2026-10-01).** When a portfolio has cash in
-dollars and a share count on every position, shares are the source of truth. On every price load,
-the weights are re-marked from shares × last close plus the fixed cash. Every edit is a trade at
-the last close, the same price Historical Optimize and Forward Models use (contract 0139). Only
-the Holdings tab's Price and Day % columns show the live quote, and only for display:
-- the Cash editor takes dollars;
-- Add buys a new ticker, or more of a held one, out of the cash (no margin);
-- Remove opens a dialog that sells some or all of a holding in 0.5-point weight steps, with the
-  proceeds going to cash;
-- Historical Optimize's table and Apply size trades from the real cash dollars, and Apply keeps
-  the portfolio shares-based.
+---
 
-Portfolios without full share counts stay weight-based and behave as before.
+## What the app does
 
-Not built: the Monte Carlo and Forecast sub-tabs of Forward Models, the Monitor and Risk & Perf
-portfolio tabs (they render empty on purpose), and the `Research` nav destination. The four entry cards on `/`
-describe the unbuilt features and are deliberately inert.
+Top navigation: **Universe · Portfolios · Macro · Settings & Ops**.
 
-**Order of work, decided 2026-09-22: Portfolios → Ops → Research.** All four nav destinations are
-real features; none is a placeholder. Research is last on purpose — it is the only one whose shape
-depends on the other two, since research output is about portfolios and anything operational about it
-surfaces on Ops.
+| Page | What it does |
+|---|---|
+| `/` (home) | An AI market briefing (Gemini, summarising stored headlines) and a news feed |
+| `/universe` | The shared list of tickers: add, refresh and delete; filters; charts; live quotes and day change; CSV and zip export |
+| `/ticker/:symbol` | One ticker: a price chart with technical indicators and signal states, plus a risk profile (rolling volatility and related measures) |
+| `/portfolios` | Portfolios stored in the browser, by weight or by **shares** (shares × last close plus cash in dollars). Create from scratch or from an admin preset; CSV import and export, including brokerage-style `ticker,shares` files |
+| Portfolio → **Holdings** | Positions with a cash row, average cost per share and realized gains, and value/return charts |
+| Portfolio → **Historical Optimize** | Eight optimizer modes; current vs optimized metrics and chart vs SPY; a "Cash to deploy" slider; a trade table in shares and dollars; CSV export; Apply to portfolio |
+| Portfolio → **Forward Models** | **CAPM Allocation** (conviction views, target vs current, sized trades with dollar VaR, Capital Allocation Line); **Monte Carlo**; **Forecast**. Each has a built-in guide |
+| Portfolio → **Risk & Performance** | **Health** (volatility, beta, risk share per holding, effective holdings); **Performance** vs SPY (CAGR, Sharpe and its 95% range, drawdown, alpha); **Scenarios** (stress tests); **Attribution** (Fama-French 3-factor) |
+| Portfolio → **Research** | **Overview**: a 0–100 Research Score with an explained breakdown and a one-click **PDF report**. **Compare Optimizers**: each optimizer scored on yearly out-of-sample holdouts. **Decision Memo**: a dated, saved investment memo |
+| `/macro` → **Markets** | Developed and Emerging market scorecards (equity and economic), rebuilt from weekly FactSet, Bloomberg and S&P Global uploads plus downloaded constituent prices |
+| `/macro` → **Sectors & Themes** | The Bloomberg Intelligence sector and theme rotation scorecards (momentum, revision breadth, earnings trend, relative value) with charts, rebuilt from a weekly Bloomberg pull |
+| `/ops` (Settings & Ops) | System health, the job-run history, a **Force update** of the universe, the theme selector (light/dark), and an **Admin** section for managing portfolio presets |
+
+Every page has a scrolling ticker strip, a backend status indicator, and light/dark themes.
+
+**Shares-based portfolios.** When a portfolio has cash in dollars and a share count for every
+position, shares are the source of truth. Weights are re-marked from shares × last close on every
+price load, and every edit (Add, Sell, Apply) is a trade at the last close. Only the Holdings tab's
+Price and Day % columns show the live intraday quote, and only for display.
+
+---
+
+## Routine operations (who does what, and when)
+
+Everything below is done in the web app. None of it needs a developer.
+
+### Macro → Markets: weekly
+Open **Macro → Data**. Under **Markets**, upload the three files from the scorecard folder's
+`1_terminal`:
+- the **FactSet CY pull** (at a FactSet terminal);
+- the **Bloomberg macro series**;
+- the **S&P Global PMIs** values copy.
+
+**How to get it** in the dialog lists the exact steps for each file. Each upload is signed with your
+name.
+- **Correction window:** for 1 hour after the first upload you can re-upload freely. After that the
+  slot locks for 12 hours. **Revert** (back to the previous version) is always allowed.
+- After a FactSet upload, the server downloads constituent prices from Yahoo (about 8 minutes) and
+  then rebuilds the scorecard (about 2 minutes). The header shows a spinner while this runs, and the
+  page reloads itself when it finishes.
+- A warning appears on the page when any input is out of date.
+
+### Macro → Sectors & Themes: weekly
+At a Bloomberg terminal, refresh the workbook. **Refresh workbook** in the dialog downloads a copy,
+and **How to get it** lists the steps. Save a **values copy** named
+`Sector_Theme_Update_<yyyy-mm-dd>_values.xlsx`, then upload it under **Macro → Data → Sectors &
+Themes**.
+- The same 1-hour / 12-hour rule applies. **Delete newest pull** is always allowed and is signed.
+- The page rebuilds itself in a few minutes (about 2–3 on Render).
+- A warning appears if the newest pull is more than 14 days old.
+- Each pull looks back 120 days, so weekly uploads leave no gaps. After a longer break, the upload is
+  refused and the message says which look-back to set.
+
+### Universe: automatic
+Prices refresh automatically the first time someone visits after 09:30, 12:00 and 16:00 ET. There is
+no scheduler, because the free Render backend sleeps when idle, so a visit is the trigger. **Settings
+& Ops → Force update** runs a refresh immediately.
+
+---
 
 ## Architecture
 
-**Backend — Python 3.13, FastAPI, Postgres on Render.** Layered by domain concept, not by page:
-config and pure helpers at the bottom, then the database and cache, then the yfinance boundary, then
-features, with `routers/` as the only modules that know about HTTP. Eight tables. `REBUILD.md`'s
-"Module map" has the full tier list and the argument for why a per-page split was rejected.
+**Backend: Python 3.13, FastAPI, Postgres (on Render).**
+- Code is layered by domain concept, not by page: config and pure helpers, then the database and
+  cache, then the Yahoo boundary, then features. `routers/` are the only modules that know about HTTP.
+  `REBUILD.md` → "Module map" has the full tier list.
+- 17 tables (`backend/app/models.py`). The main groups:
+  - price bars, quotes, fundamentals and the universe list;
+  - news and the AI briefing;
+  - job runs and app state;
+  - portfolio presets;
+  - Fama-French factors;
+  - Macro uploads, price series and snapshots;
+  - the Sectors & Themes archive, pulls, consolidated states and snapshots.
+- **Heavy jobs** (the Macro price download and rebuild, and the Sectors & Themes update) run in child
+  processes, one at a time, behind one app-wide lock. The backend has 512 MB of RAM, and the web
+  process plus one job must fit in it.
 
-**Frontend — Vite + React + TypeScript, Tailwind v4.** A static SPA with a real router. No component
-library, no react-query, no charting library in the main bundle (recharts is lazy-loaded so the
-launch page never pays for it). One typed fetch client is the single network boundary.
+**Frontend: Vite + React + TypeScript, Tailwind v4.**
+- A static single-page app with a real router.
+- One typed fetch client (`frontend/src/api/client.ts`) is the only network boundary.
+- Charts use Recharts and are lazy-loaded. The PDF report uses jsPDF, which is also lazy-loaded and
+  produces selectable, searchable text.
 
-**The split that matters: shared reference data lives on the server, personal state lives in the
-browser.** The Universe is one shared, persisted list. Portfolios are per-browser `localStorage`,
-because without auth that is the only thing giving each person their own — server-side storage with
-no login means one global list anyone can edit. CSV export is the backup and transfer story.
+**Shared data lives on the server, personal data lives in the browser.**
+- On the server: the universe, Macro data and presets are shared by everyone.
+- In the browser: portfolios and decision memos live in `localStorage`, per browser. There are no user
+  accounts, so this is the only way each person gets their own. CSV export is the backup and transfer
+  path.
 
-**Data comes from Yahoo via yfinance, across four endpoints with different requirements.** Price
-history and chart metadata need no crumb token and work from Render; `quoteSummary` needs one and
-does not. Fundamentals are therefore best-effort enrichment that may be absent, never a precondition.
-This is the single most expensive thing in the project to rediscover — `REBUILD.md`, "Which Yahoo
-data needs the crumb."
+**Market data comes from Yahoo (yfinance).** Price history works from Render. The `quoteSummary`
+endpoint, which needs a "crumb" token, does not, so fundamentals are best-effort and may be missing.
+`REBUILD.md` → "Which Yahoo data needs the crumb" explains this. It is the most expensive thing in the
+project to rediscover.
 
-**Freshness is a rule, not a TTL.** Stored data is stale only if its newest bar predates the last
-completed trading session, derived empirically from a reference ticker so market holidays come free.
-Repeat refreshes are no-ops, which is also what keeps a public, unauthenticated write surface from
-being an abuse vector.
+**Freshness is a rule, not a timer.** Stored prices are stale only if their newest bar predates the
+last completed trading session, so repeated refreshes are cheap no-ops.
 
-**Refreshes are visit-triggered, once per window (09:30 / 12:00 / 16:00 ET, every day including
-weekends).** There is no scheduler
-anywhere in this codebase, because Render's free tier sleeps after ~15 minutes idle. The ticker-strip
-fetch is the trigger, since it is the one request that fires on every page load.
+---
 
-## Deployment
+## Deployment (Render)
 
-Three Render services: a Web Service (backend), a Static Site (frontend), and Postgres. One account,
-one dashboard.
+Three services in one Render account (https://dashboard.render.com). All of them deploy from the
+**`main`** branch of the GitHub repo, automatically on every push.
 
-- **Backend** — root `backend`, build `pip install -r requirements.txt`, start
-  `uvicorn app.main:app --host 0.0.0.0 --port $PORT`. Python version from `backend/.python-version`.
-- **Frontend** — root `frontend`, build `npm run build`, publish `dist`. `VITE_API_URL` is **baked in
-  at build time**, so changing it needs a rebuild, not a restart.
-- **SPA rewrite is required** and must be configured in the Render dashboard (`/*` → `/index.html`,
-  action *Rewrite*). Render does **not** honour `frontend/public/_redirects` — that file is
-  Cloudflare's format and is dead weight here.
-- **Deploy order is forced:** backend → frontend (bakes the URL in) → backend redeploy with
-  `CORS_ORIGINS` set to the frontend's origin.
+| Service | Type | Settings |
+|---|---|---|
+| Backend (serves `blue-eagle-backend.onrender.com`) | Web Service | Root `backend`; build `pip install -r requirements.txt`; start `uvicorn app.main:app --host 0.0.0.0 --port $PORT`; Python from `backend/.python-version` |
+| Frontend (serves `blueeaglecapital.onrender.com`) | Static Site | Root `frontend`; build `npm run build`; publish `dist`; **Rewrite rule `/*` → `/index.html`** (required, or reloading any page other than `/` returns 404) |
+| Database | Postgres | Used by the backend through its **Internal** URL |
 
-A cold start takes ~43 seconds on the free tier. The static site never sleeps, so the page always
-loads instantly and only the first API call after idle is slow.
+**Environment variables**
+- Backend:
+  - `DATABASE_URL` (Postgres Internal URL);
+  - `CORS_ORIGINS` (the frontend's origin, no trailing slash);
+  - `GEMINI_KEY` and optionally `GEMINI_MODEL`, for the home-page briefing.
+- Frontend: `VITE_API_URL` (the backend's public URL). It is **baked in at build time**, so changing it
+  needs a rebuild, not a restart.
 
-## Known gaps
+**Things to know**
+- **Database migrations are manual.** Render does not run them. From a machine whose `backend/.env`
+  points at the production database: `cd backend && .venv/bin/alembic upgrade head`. Check with
+  `alembic current` first.
+- **A failed deploy keeps the old version live.** If a new feature doesn't appear, open the
+  service's **Events / Logs** in Render before debugging code. You can also check that
+  `https://blue-eagle-backend.onrender.com/openapi.json` lists the new routes.
+  **Clear build cache & deploy** has fixed stuck deploys before.
+- **Cold starts:** the backend sleeps after about 15 minutes idle, and its first request then takes
+  about 40 seconds. The static site never sleeps.
+- **Fresh setup order:** backend → frontend (its build bakes in the backend URL) → set the backend's
+  `CORS_ORIGINS` to the frontend's origin and redeploy.
 
-Honest list, all recorded with detail in `REBUILD.md`:
+**One-time and developer-only commands** (run locally from `backend/`; they write to whichever
+database `DATABASE_URL` names):
+- `.venv/bin/python -m app.macro_price_download`: downloads Macro constituent prices by hand. Normally
+  the server does this itself after each FactSet upload.
+- `.venv/bin/python -m app.sector_archive_load "<2_data folder>" --by "<name>" --pulls "<saved pulls folder>"`:
+  the one-time load of the Sectors & Themes history archive. It was **done on production on
+  2026-12-03**, and only needs repeating for a brand-new database.
 
-- **No auth, and writes are ungated.** Anyone who reaches the deployed app can add tickers to the
-  shared universe. Accepted knowingly; the freshness rule closes the obvious abuse vector, and
-  reversing it is one env var and one header check.
-- Concurrent news refreshes are not deduplicated.
-- The AI briefing inherits the news feed's relevance problem — Yahoo's per-ticker feeds are only
-  loosely on-topic, so publisher preference does the real filtering.
-- `UniverseEntry` carries a live price but no quote timestamp; correct only because quotes are
-  regular-session-only. Add `quote_as_of` before extending quote coverage.
-
-## Verification
-
-- Backend: `pytest`. Any module doing math or data transformation ships with tests — that is where
-  silent wrongness lives.
-- Frontend: `npx tsc -p tsconfig.app.json --noEmit` (plain `--noEmit` is **vacuous** in this project
-  and must never be used), `npm run build`, and `npm run test` for `src/lib/`. UI component tests are
-  skipped deliberately; pure logic is not.
-- Every contract also names what a human has to look at, because neither a typecheck nor a grep can
-  see a rendered page.
-
-## Working on this
-
-- `main` is the development branch (it was `rebuild` until December 2026). `old_prototype` is the frozen
-  pre-rebuild implementation, read in place with `git show old_prototype:path/to/file`, never checked out
-  from this tree. Older notes in `REBUILD.md` and `contracts/` that say "`main`" for the old app mean `old_prototype`.
-- `reference files/` is **read-only** — snapshots of other working software kept so their behaviour
-  can be compared against this rebuild. An edited reference stops being evidence.
-- Work is specified as numbered contracts under `contracts/`, executed by coding agents, audited, and
-  archived into `contracts/done/`. `agent_prompts/README.md` explains the three-session setup.
-- `REBUILD.md` is the decision log and the continuity mechanism across sessions. A decision that only
-  exists in one session's context is lost the moment that context is.
+---
 
 ## Running locally
 
-Two terminals, both from the repo root. Backend on `:8000`, frontend on `:5173`.
+Two terminals, both from the repo root. The backend runs on `:8000`, the frontend on `:5173`.
 
 **One-time setup**
 
 ```bash
 brew install python@3.13
-./backend/install.sh                     # creates backend/.venv, installs requirements-dev.txt
+./backend/install.sh                     # creates backend/.venv and installs requirements-dev.txt
 (cd frontend && npm install)
-```
-
-`backend/.env` holds `DATABASE_URL` (Render's **External** URL — the Internal one fails DNS off
-Render), and optionally `GEMINI_KEY` / `GEMINI_MODEL`. `frontend/.env.local` needs
-`VITE_API_URL=http://localhost:8000`; on a fresh clone, create it with:
-
-```bash
 [ -f frontend/.env.local ] || echo 'VITE_API_URL=http://localhost:8000' > frontend/.env.local
 ```
 
-**Heads up: `backend/.env` points at the production database.** A local backend reads and writes the
-same shared universe the deployed app does. To run with no database at all (in-process cache only),
-prefix the backend command with `DATABASE_URL=""`.
+`backend/.env` holds `DATABASE_URL` (Render's **External** URL; the Internal one only works inside
+Render) and optionally `GEMINI_KEY` / `GEMINI_MODEL`.
+
+> **Heads-up: `backend/.env` points at the production database.** A local backend reads and writes the
+> same data the live app does. To run with no database at all, prefix the backend command with
+> `DATABASE_URL=""`.
 
 **Backend** (terminal 1)
 
@@ -172,38 +199,77 @@ cd frontend && npm run dev
 
 Open http://localhost:5173.
 
-**Migrations** — only needed against a fresh database, or after a contract adds one:
+**Checks** (backend: about 1,340 tests; frontend: about 670)
 
 ```bash
-cd backend && PATH="$PWD/.venv/bin:$PATH" alembic upgrade head
-```
-
-**Checks**
-
-```bash
-(cd backend && PATH="$PWD/.venv/bin:$PATH" pytest)
+(cd backend && DATABASE_URL="" .venv/bin/pytest -q)
 (cd frontend && npx tsc -p tsconfig.app.json --noEmit && npm run test && npm run build)
 ```
 
-If the backend refuses to start with `Environment variable X is set in your shell and differs from
-backend/.env`, a stale export is shadowing `.env` — `unset X` and retry.
+Use exactly `tsc -p tsconfig.app.json`. A plain `tsc --noEmit` checks nothing in this project.
+
+---
+
+## Repository layout
+
+| Path | What it is |
+|---|---|
+| `backend/app/` | The FastAPI app: `routers/` (HTTP), feature modules, `models.py` (tables), `config.py` |
+| `backend/migrations/` | Alembic migrations (run manually; see Deployment) |
+| `backend/hard_data/` | Bundled fallback snapshots for the Macro pages, the Sectors & Themes refresh workbook template, and their builder scripts |
+| `backend/tests/` | Backend tests (pytest) |
+| `frontend/src/` | The React app: `pages/`, `components/`, `lib/` (pure logic, unit-tested), `api/client.ts` |
+| `REBUILD.md` | The decision log: why everything is the way it is. Read the relevant section before changing a feature |
+| `contracts/` | Numbered work specifications (`contracts/done/` holds accepted ones, each with its audit) and planner tools (`contracts/tools/`) |
+| `agent_prompts/` | The roles for the AI-assisted workflow (planner, implementer, executor); see `agent_prompts/README.md` |
+| `reference files/` | Read-only snapshots of other software (e.g. the coworker's scorecard projects) that the Macro ports are checked against. Don't edit them |
+
+---
+
+## How work has been done
+
+- **Branches:** `main` is the only active branch. `old_prototype` is the frozen earlier
+  implementation. Read it in place with `git show old_prototype:path/to/file`, and never develop on it.
+  Older notes in `REBUILD.md` and `contracts/` that say "`main`" for the old app mean `old_prototype`.
+- **Contracts:** each change was written as a numbered contract (`contracts/NNNN-*.md`) with exact
+  acceptance criteria, implemented, then audited against those criteria and archived to
+  `contracts/done/` together with the audit. Contract numbers are cited throughout `REBUILD.md`.
+- **Exact ports:** the Macro scorecards are ports of a coworker's Python projects. The tools in
+  `contracts/tools/` (`macro_port_check.py`, `sector_port_check.py`, `sector_pipeline_check.py`,
+  `sector_mem_check.py`) verify that the app's output matches the originals exactly and stays within
+  the memory budget. Re-run them after changing any Macro model code.
+
+---
+
+## Known limitations
+
+- **No user accounts, and writes are open.** Anyone who can reach the app can add tickers and upload
+  Macro data. Uploads are signed with a typed name, not a login. The Admin passkey (in
+  `frontend/src/lib/admin.ts`) only hides the presets editor. It is not security.
+- **Portfolios live in one browser.** Clearing site data deletes them. Use CSV export to back up or to
+  move between computers.
+- **Performance treats cash as earning 0%,** while the Sharpe ratio subtracts the risk-free rate and
+  Attribution credits cash with T-bill returns. Portfolios with a lot of cash look worse in
+  Performance than they would if cash earned interest. Whether to change this is an open decision.
+- **Sectors & Themes memory:** the weekly rebuild stays within the 512 MB backend until roughly 100
+  weekly pulls (about 2028). After that, another memory trim is needed (see `REBUILD.md`).
+- **Fama-French factor data arrives a month or two late,** so Attribution's window ends earlier than
+  the other analyses.
+- **Yahoo fundamentals are best-effort** (see Architecture), and the AI briefing inherits the news
+  feed's loose relevance.
+
+---
 
 ## Troubleshooting
 
-**Port already in use error**
-
-If you get `[Errno 48] Address already in use` when starting the backend or frontend, find and kill the process using that port:
-
-```bash
-# Backend (port 8000)
-kill -9 $(lsof -t -i :8000)
-
-# Frontend (port 5173)
-kill -9 $(lsof -t -i :5173)
-```
-
-To see what's using a port without killing it:
-
-```bash
-lsof -i :8000   # shows the process and PID
-```
+- **The backend refuses to start with** `Environment variable X is set in your shell and differs from
+  backend/.env`: a stale `export` is shadowing `.env`. Run `unset X` and retry.
+- **`[Errno 48] Address already in use`:** a previous server is still running. Stop it with
+  `kill -9 $(lsof -t -i :8000)`, or `:5173` for the frontend. `lsof -i :8000` shows what's using the
+  port without killing it.
+- **A page shows old data after an upload:** wait for the header spinner to finish. The page reloads
+  itself, or reload the browser.
+- **The live app works but a new feature is missing:** see "A failed deploy keeps the old version
+  live" above.
+- **Note:** the local git remote URL may still read `ngrom17/blue-eagle`. That's an older name for the
+  same GitHub repo, and GitHub redirects it.
