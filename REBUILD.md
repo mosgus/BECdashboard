@@ -1531,7 +1531,13 @@ Weight-based portfolios keep the dilute-to-make-room form.
     1. Readers: **0225 accepted 2026-12-02.** It is IDENTICAL to his pandas-2.2.3 readers on the real archive and 3 pulls; check with `contracts/tools/sector_port_check.py ref|inputs`. Parsing the archive alone takes about 5.8 s and peaks at about 350 MB, so parse each upload once at upload time, in a subprocess, and rebuild from the stored parsed frames. Real pulls store `Settings!B3`/`B4` as text dates.
     2. Breadth port: **0226 accepted 2026-12-02** (IDENTICAL, exact, 4,806 rows). pandas 3's `DataFrame.stack()` keeps NaN, while pandas 2 dropped it. That is the whole cause of the silent drift: in his `revisions()` it adds 29–47k NaN rows and 4 extra weeks. With `.stack().dropna()`, his code on pandas 3 gives exactly his pandas-2 output (4,806 rows, difference 0). `bi_rotation` stacks too (`revisions`, `momentum`), so phase 3 needs the same fix. Planner check: `sector_port_check.py breadth`.
     3. Rotation port: **0227 accepted 2026-12-02** (scores exact except `value` ≤9e-15; backtest exact). The full model from parsed inputs takes 3.3 s and peaks at **490 MB**. His `bi_rotation` on pandas 3, with only `.stack().dropna()` (two sites, `revisions` and `momentum`), is bit-identical for total_return, trend_inputs, value_inputs and backtest. `scores` is identical except `value` (the BI z-score), which differs ≤9e-15 from pandas-3 mean/std reductions; plain numpy matches neither version, and no rank changes. So `value` is held to 1e-12. Planner check: `sector_port_check.py rotation`.
-    4. Page snapshot.
+    4. Page snapshot: **0228 accepted 2026-12-02** (page check IDENTICAL; the full chain from parsed inputs takes 3.5 s and peaks at 504 MB; the JSON is about 0.7 MB; a NaN pillar on the as-of date raises in `statuses`, so the phase-5 rebuild must keep the last snapshot on failure) (`sector_snapshot.py`: data and tooltip text only; React draws).
+       - **His page reads 4-dp CSVs back** (`float_format="%.4f"`), so ranks, colours and tooltips come from rounded values. On the real data,
+         Communication Services' value rank is 7 from the CSV and 8 unrounded, and 7 of 95 tooltips differ. We reproduce it with
+         `_csv_round` (`float(f"{x:.4f}")`, verified bit-equal to his round trip), so our page matches his.
+       - The small-multiple ranges and ticks are computed in Python, including his pixel-based tick filter. Hover labels are formatted in TS
+         from raw `t`/`v`/`pe`/`spx_pe`.
+       - Planner check: `sector_port_check.py page` captures what his page functions received on pandas 2 and compares field by field.
     5. Storage, routes, gap check and rebuild job.
     6–7. Frontend.
     8. Data-dialog rows, plus a sector freshness warning.
