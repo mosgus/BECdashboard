@@ -1,15 +1,17 @@
-import type { JSX } from 'react'
+import type { JSX, ReactNode } from 'react'
 import type { SectorUniverse } from '../api/client'
 import { membersLabel } from '../lib/sectorSnapshot'
 
 interface Props {
   universe: SectorUniverse
+  /** Rendered inside the card, after the source line (the chart sections). */
+  children?: ReactNode
 }
 
 /** The rank-coloured rotation scorecard, as sector_scorecard.py's table_html draws it: Overall plus the
  * Bloomberg Intelligence pillars, top 3 green and bottom 3 red within the universe. The cells are colour only;
  * hover one for its value and rank (native title tooltip, like the Markets grid). */
-export function SectorTable({ universe }: Props): JSX.Element {
+export function SectorTable({ universe, children }: Props): JSX.Element {
   const gridStyle = {
     gridTemplateColumns: `230px repeat(${universe.columns.length}, minmax(110px, 1fr))`,
     minWidth: 720,
@@ -52,6 +54,7 @@ export function SectorTable({ universe }: Props): JSX.Element {
         <i>Hover a cell for its value and rank</i>
       </div>
       <div className="foot">Source: Bloomberg</div>
+      {children}
     </div>
   )
 }

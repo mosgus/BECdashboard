@@ -1,6 +1,6 @@
 # Contract 0231 — Sectors & Themes: pillar bars, rank history and breadth heatmap (phase 7a)
 
-**Status:** in-progress <!-- open | in-progress | reported | accepted | rejected | abandoned -->
+**Status:** accepted <!-- open | in-progress | reported | accepted | rejected | abandoned -->
 **Assigned to:** sonnet <!-- haiku | sonnet -->
 **Author:** planner (opus)
 

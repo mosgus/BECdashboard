@@ -226,3 +226,41 @@ class MacroSnapshot(Base):
     built_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     inputs_key: Mapped[str] = mapped_column(String, nullable=False)
     body: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+
+
+class SectorArchive(Base):
+    """The one-time Sectors & Themes archive (contract 0233): a pickle of sector_inputs.ParsedArchive, parsed once by a
+    developer's machine (app/sector_archive_load.py), since parsing it needs ~380 MB. The newest row is the live
+    archive. The workbooks themselves are not stored, so a parser change means loading the archive again."""
+
+    __tablename__ = "sector_archive"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    parsed: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    parse_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    loaded_by: Mapped[str] = mapped_column(String, nullable=False)
+    loaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class SectorPull(Base):
+    """One weekly Sectors & Themes pull (contract 0233), kept forever: each is the only record of its date's membership
+    and earnings trend. `content` is the uploaded workbook, so a pull can be parsed again after a parser change; `parsed`
+    is a pickle of sector_inputs.ParsedPull made by a child process. A deleted pull is soft-deleted. `opens_window` marks
+    the upload that started the correction window (see app/macro_store.py's rule, reused by app/sector_store.py)."""
+
+    __tablename__ = "sector_pulls"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    pulled: Mapped[date_] = mapped_column(Date, nullable=False, index=True)
+    starts: Mapped[date_ | None] = mapped_column(Date)
+    filename: Mapped[str] = mapped_column(String, nullable=False)
+    content: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    parsed: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    parse_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    uploaded_by: Mapped[str] = mapped_column(String, nullable=False)
+    uploaded_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    opens_window: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    deleted_by: Mapped[str | None] = mapped_column(String)
+    deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))

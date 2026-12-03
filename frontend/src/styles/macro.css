@@ -216,3 +216,20 @@
 .viz-root .tabbar.viewbar button { font-size: 15px; padding: 10px 24px; }
 .viz-root .sc .lb .mem { margin-left: auto; font-size: 11px; font-weight: 500; color: var(--muted); padding-right: 6px; white-space: nowrap; }
 .viz-root .sc .lg i { font-size: 12px; color: var(--muted); margin-left: 6px; }
+
+.viz-root .sector-charts h3 { font-family: var(--font-heading); font-size: 15px; font-weight: 700; color: var(--ink); margin: 34px 0 4px; padding-top: 18px; border-top: 1px solid var(--grid); }
+.viz-root .sector-charts .cap { font-size: 12px; color: var(--muted); margin: 0 0 10px; line-height: 1.45; }
+.viz-root .sector-charts .bars { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 18px; }
+.viz-root .sector-charts .smt { font-size: 12.5px; font-weight: 700; margin-bottom: 2px; color: var(--ink); }
+.viz-root .sector-charts .bar svg, .viz-root .sector-charts .scroll svg { display: block; width: 100%; height: auto; }
+.viz-root .sector-charts .scroll { overflow-x: auto; margin-top: 16px; }
+.viz-root .sector-charts .scroll svg { min-width: 640px; }
+.viz-root .sector-charts .bl { font: 500 11px var(--font-body); fill: var(--ink); }
+.viz-root .sector-charts .bv { font: 600 10.5px var(--font-body); fill: var(--ink); }
+.viz-root .sector-charts .ax { font: 500 9.5px var(--font-body); fill: var(--muted); }
+.viz-root .sector-charts .hv { font: 600 10.5px var(--font-body); }
+
+.viz-root .sector-charts .smg { display: grid; grid-template-columns: repeat(auto-fill, minmax(225px, 1fr)); gap: 14px 18px; }
+.viz-root .sector-charts .smc { position: relative; }
+.viz-root .sector-charts .smc svg { display: block; width: 100%; height: auto; overflow: visible; }
+.viz-root .sector-charts .sm-tip { position: absolute; top: 18px; pointer-events: none; background: #012169; color: #ffffff; font-size: 11px; font-weight: 600; padding: 4px 7px; border-radius: 4px; white-space: nowrap; transform: translateX(-50%); z-index: 2; }

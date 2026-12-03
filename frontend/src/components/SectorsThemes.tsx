@@ -4,6 +4,7 @@ import { ApiError, getSectorSnapshot } from '../api/client'
 import type { SectorSnapshot } from '../api/client'
 import { cachedLoader } from '../lib/macroStore'
 import { formatAsof } from '../lib/sectorSnapshot'
+import { SectorCharts } from './SectorCharts'
 import { SectorTable } from './SectorTable'
 import { Tooltip } from './Tooltip'
 
@@ -57,7 +58,9 @@ export function SectorsThemes(): JSX.Element {
       <p className="text-sm text-[var(--color-muted)] mb-4">
         {`Fixed snapshot, data as of ${formatAsof(universe.asof)}. Weekly updates from uploads are not connected yet.`}
       </p>
-      <SectorTable universe={universe} />
+      <SectorTable universe={universe}>
+        <SectorCharts universe={universe} />
+      </SectorTable>
     </>
   )
 }
