@@ -56,12 +56,12 @@ damage. It goes stale in places — verify environment claims rather than assumi
 tool, env, or path is real.
 
 **Branches:** `main` is the development branch and is checked out — all work happens here.
-`legacy` is the reference: the old, pre-rebuild implementation, never checked out from this working
-tree. (Older contracts say "`main`" for the old app; they mean `legacy`.) Read it in place:
+`old_prototype` is the reference: the old, pre-rebuild implementation, never checked out from this working
+tree. (Older contracts say "`main`" for the old app; they mean `old_prototype`.) Read it in place:
 
 ```bash
-git show legacy:backend/core/optimizer.py
-git ls-tree -r legacy --name-only | grep frontend
+git show old_prototype:backend/core/optimizer.py
+git ls-tree -r old_prototype --name-only | grep frontend
 ```
 
 It is a reference, not a template. The rebuild exists because parts of it were the wrong shape.

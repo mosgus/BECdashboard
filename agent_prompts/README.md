@@ -18,15 +18,15 @@ it.
 
 - **`main`** — the development branch. All work happens here. (Until December 2026 this was the
   `rebuild` branch; it became `main` when the rewrite replaced the old app.)
-- **`legacy`** — the reference. The old, pre-rebuild implementation. Not checked out, never modified
-  from this working tree. Older notes and contracts that say "`main`" for the old app mean `legacy`.
+- **`old_prototype`** — the reference. The old, pre-rebuild implementation. Not checked out, never modified
+  from this working tree. Older notes and contracts that say "`main`" for the old app mean `old_prototype`.
 
 Agents read the reference without switching branches:
 
 ```bash
-git show legacy:backend/core/optimizer.py
-git ls-tree -r legacy --name-only | grep routers
-git diff legacy main --stat
+git show old_prototype:backend/core/optimizer.py
+git ls-tree -r old_prototype --name-only | grep routers
+git diff old_prototype main --stat
 ```
 
 

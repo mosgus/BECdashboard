@@ -3,7 +3,7 @@
 A portfolio analysis tool: a curated, shared universe of securities on the server, and allocation
 work — portfolios and optimization now, and eventually outlook and risk — in the browser.
 
-This is a ground-up rewrite of an earlier implementation, which is kept intact on the `legacy` branch.
+This is a ground-up rewrite of an earlier implementation, which is kept intact on the `old_prototype` branch.
 The rewrite is well past the exploratory stage: the architecture below is what the app is being made
 production-ready on, not a proposal. `REBUILD.md` carries the reasoning behind every line here,
 including the decisions that were reversed and why.
@@ -124,9 +124,9 @@ Honest list, all recorded with detail in `REBUILD.md`:
 
 ## Working on this
 
-- `main` is the development branch (it was `rebuild` until December 2026). `legacy` is the frozen
-  pre-rebuild implementation, read in place with `git show legacy:path/to/file`, never checked out
-  from this tree. Older notes in `REBUILD.md` and `contracts/` that say "`main`" for the old app mean `legacy`.
+- `main` is the development branch (it was `rebuild` until December 2026). `old_prototype` is the frozen
+  pre-rebuild implementation, read in place with `git show old_prototype:path/to/file`, never checked out
+  from this tree. Older notes in `REBUILD.md` and `contracts/` that say "`main`" for the old app mean `old_prototype`.
 - `reference files/` is **read-only** — snapshots of other working software kept so their behaviour
   can be compared against this rebuild. An edited reference stops being evidence.
 - Work is specified as numbered contracts under `contracts/`, executed by coding agents, audited, and
