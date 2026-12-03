@@ -16,9 +16,9 @@ from collections.abc import Sequence
 import numpy as np
 import pandas as pd
 
-from app.sector_breadth import group_metrics
-from app.sector_inputs import ParsedArchive, ParsedPull, load_hist, load_members
-from app.sector_rotation import _value_tab, scores, weights
+from app.sector_breadth import group_metrics_of, merged_weekly_eps
+from app.sector_inputs import ParsedArchive, ParsedPull, load_members, merge_hist
+from app.sector_rotation import _value_tab, scores_of, weights
 
 UNIVERSES = {"Sectors": ("Sector Rotation Scorecard", "S&P 500 sectors"),
              "Baskets": ("GS Theme Rotation Scorecard", "Goldman Sachs themes")}
@@ -233,9 +233,12 @@ def build_sector_snapshot(scores: pd.DataFrame, breadth: pd.DataFrame, fwd_pe: p
 
 
 def build_from_parsed(archive: ParsedArchive, pulls: Sequence[ParsedPull]) -> dict:
-    """The whole chain from parsed uploads: merge, breadth, rotation scores, forward P/E, snapshot."""
-    hist, members = load_hist(archive, pulls), load_members(archive, pulls)
-    breadth = group_metrics(hist, members)
-    s = scores(hist, members, archive, pulls)
+    """The whole chain from parsed uploads: merge, breadth, rotation scores, forward P/E, snapshot. The two models
+    read the same weekly frames, built once from the merged rows (load_hist + weekly_eps without the merged frame)."""
+    members = load_members(archive, pulls)
+    eps = merged_weekly_eps(merge_hist(archive, pulls))
+    breadth = group_metrics_of(eps, members)
+    s = scores_of(eps, members, archive, pulls)
+    del eps
     pe = _value_tab("Fwd PE (BDH)", archive, pulls)
     return build_sector_snapshot(s, breadth, pe)

@@ -392,7 +392,7 @@ function DialogBody({ onClose, onSnapshotChanged }: Omit<MacroDataDialogProps, '
               <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--color-muted)] mb-1">
                 Constituent prices · Yahoo Finance
               </h3>
-              <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-3 py-3 border-y border-brand-border">
+              <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-3 py-3 border-b border-brand-border">
                 <div className="min-w-0">
                   <p className="text-xs text-[var(--color-muted)]">
                     {data.prices.tickers > 0 && data.prices.newest_fetched_at !== null

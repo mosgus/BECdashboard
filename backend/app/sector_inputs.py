@@ -24,9 +24,10 @@ from collections.abc import Iterable, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from io import BytesIO
+from typing import NamedTuple
 
+import numpy as np
 import pandas as pd
-from openpyxl import load_workbook
 
 ARCHIVE_FILES: dict[str, str] = {  # archive key -> his filename (for messages and the later upload contract)
     "main": "Sector_Basket_Bloomberg_values.xlsx",
@@ -174,6 +175,15 @@ def _trend_blocks(ws, today: pd.Timestamp, n_items: int) -> list:
     return out
 
 
+def _shared(rows: list) -> list:
+    """The same (date, id, items) rows with equal IDs, texts and numbers held once. The reader makes a new object for
+    every cell, and ~240k trend cells repeat a few ten thousand values: sharing them roughly halves the rows' size
+    in memory and in the stored pickle (the rebuild unpickles them). The key includes the type: 1 == 1.0."""
+    seen: dict = {}
+    one = lambda v: seen.setdefault((type(v), v), v)
+    return [(date, one(i), tuple(one(v) for v in items)) for date, i, items in rows]
+
+
 def _reit_ids(ws) -> frozenset:
     return frozenset(r[2] for r in ws.iter_rows(min_row=2, values_only=True)
                      if isinstance(r[2], str) and str(r[3]).startswith("6010"))
@@ -187,6 +197,8 @@ def _currency(ws) -> dict:
 # ---------------------------------------------------------------- workbook plumbing
 @contextmanager
 def _workbook_of(content: bytes, label: str):
+    from openpyxl import load_workbook  # parsing only: the weekly rebuild reads stored frames and never loads it (~12 MB)
+
     try:
         wb = load_workbook(BytesIO(content), read_only=True, data_only=True)
     except (zipfile.BadZipFile, KeyError) as e:
@@ -249,7 +261,7 @@ def parse_pull(content: bytes) -> ParsedPull:
             members=_members_frame(_read(_members_tab, _tab(wb, "Members today", _PULL), _PULL, pulled)),
             bdh={name: _read(_bdh_tab, wb[name], _PULL) for name in BDH_TABS if name in wb.sheetnames},
             total_return=_read(_bdh_tab, _tab(wb, "Total Return", _PULL), _PULL, TOTAL_RETURN_FIELD),
-            trend=_read(_trend_blocks, _tab(wb, "Trend today", _PULL), _PULL, pulled, TREND_ITEMS_PULL),
+            trend=_shared(_read(_trend_blocks, _tab(wb, "Trend today", _PULL), _PULL, pulled, TREND_ITEMS_PULL)),
         )
 
 
@@ -287,9 +299,11 @@ def parse_archive(files: Mapping[str, bytes]) -> ParsedArchive:
         fx = read(wb, "adr_fx", "FX", _bdh_tab)
     with _workbook_of(files["value"], ARCHIVE_FILES["value"]) as wb:
         value = {name: read(wb, "value", name, _bdh_tab) for name in VALUE_TABS if name in wb.sheetnames}
-    return ParsedArchive(hist=_concat(hist, _empty_hist), members=_members_frame(members), fwd_pe=fwd_pe,
-                         total_return=total_return, reit_ids=reit_ids, trend=trend, currency=currency, fx=fx,
-                         value=value)
+    stored = _concat(hist, _empty_hist)
+    stored["fpr"] = stored["fpr"].astype(np.int16)  # fiscal years: a quarter of the stored size (load_hist returns int64)
+    return ParsedArchive(hist=stored, members=_members_frame(members), fwd_pe=fwd_pe,
+                         total_return=total_return, reit_ids=reit_ids, trend=_shared(trend), currency=currency,
+                         fx=fx, value=value)
 
 
 # ---------------------------------------------------------------- merging
@@ -302,14 +316,104 @@ def order_pulls(pulls: Iterable[ParsedPull]) -> list[ParsedPull]:
     return ordered
 
 
+class _MergedHist(NamedTuple):
+    """The merged Hist rows as indexes into the stored parts, not a copy of them: `keep` marks the rows of the
+    concatenated parts (pulls newest first, then the archive) that survive de-duplication, `code` names each row's
+    ID (after the home-listing rename) in `ids`."""
+    parts: list[pd.DataFrame]
+    ids: np.ndarray
+    code: np.ndarray
+    starts: np.ndarray
+    ends: np.ndarray
+    keep: np.ndarray
+
+    def years(self) -> list:
+        """The fiscal years present, ascending."""
+        return np.unique(np.concatenate([np.unique(p["fpr"].to_numpy()) for p in self.parts])).tolist()
+
+    def bounds(self) -> tuple[pd.Timestamp, pd.Timestamp]:
+        """The first and last date among the kept rows."""
+        dates = [p["date"].to_numpy()[self.keep[lo:hi]] for p, lo, hi in zip(self.parts, self.starts, self.ends)]
+        dates = np.concatenate(dates)
+        return pd.Timestamp(dates.min()), pd.Timestamp(dates.max())
+
+    def year(self, year) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """(date, eps, id code) of the kept rows of one fiscal year, in concatenated order."""
+        rows = [(p["date"].to_numpy()[m], p["eps"].to_numpy()[m], self.code[lo:hi][m])
+                for p, lo, hi in zip(self.parts, self.starts, self.ends)
+                for m in [(p["fpr"].to_numpy() == year) & self.keep[lo:hi]]]
+        return tuple(np.concatenate(column) for column in zip(*rows))
+
+
+def merge_hist(archive: ParsedArchive, pulls: Sequence[ParsedPull]) -> _MergedHist | None:
+    """load_hist's concat -> rename -> drop_duplicates, as indexes (None when there are no rows). The duplicate test
+    runs on integer codes of the IDs, one fiscal year at a time and by sorting, so nothing the size of the frame is
+    copied, hashed or kept: ~100 MB of full-width text copies."""
+    parts = [p for p in [p.hist for p in order_pulls(pulls)] + [archive.hist] if len(p)]
+    if not parts:
+        return None
+    ids, code = _renamed_id_codes(parts)
+    ends = np.cumsum([len(p) for p in parts])
+    starts = ends - [len(p) for p in parts]
+    return _MergedHist(parts, ids, code, starts, ends, _first_of_each(parts, code, starts))
+
+
 def load_hist(archive: ParsedArchive, pulls: Sequence[ParsedPull]) -> pd.DataFrame:
     """(date, eps, id, fpr), newest first so it wins on overlaps: the pulls, then the archive (whose own order puts
     the Hist 2025 re-pull ahead of the main pull). ADR home listings are renamed to their US IDs before the
-    de-duplication on (id, fpr, date), which keeps the first row."""
-    h = _concat([p.hist for p in order_pulls(pulls)] + [archive.hist], _empty_hist)
-    h["id"] = h["id"].replace(_US_ID)
-    h["date"] = pd.to_datetime(h["date"])
-    return h.drop_duplicates(["id", "fpr", "date"])
+    de-duplication on (id, fpr, date), which keeps the first row. The kept rows keep their positions in the
+    concatenated order as their index, as drop_duplicates does."""
+    merged = merge_hist(archive, pulls)
+    if merged is None:
+        return _empty_hist()
+    parts, keep = merged.parts, merged.keep
+
+    def kept(column: str) -> np.ndarray:
+        return np.concatenate([p[column].to_numpy()[keep[lo:hi]] for p, lo, hi in zip(parts, merged.starts, merged.ends)])
+
+    return pd.DataFrame({
+        "date": kept("date"), "eps": kept("eps"), "fpr": kept("fpr").astype(np.int64),
+        "id": pd.array(merged.ids[merged.code[keep]], dtype=parts[0]["id"].dtype),
+    }, index=pd.Index(np.flatnonzero(keep)), copy=False)[["date", "eps", "id", "fpr"]]
+
+
+def _run_codes(ids: pd.Series) -> tuple[np.ndarray, list]:
+    """(one int32 code per row, the distinct IDs in order of first appearance). Codes each run of equal neighbours
+    once: the stored frames hold one block per ID, so ~800k rows are ~9k runs and nothing is hashed per row."""
+    a = ids.to_numpy(dtype=object)
+    starts = np.flatnonzero(np.concatenate(([True], a[1:] != a[:-1])))
+    names = a[starts]
+    distinct = list(dict.fromkeys(names))
+    lookup = {n: i for i, n in enumerate(distinct)}
+    run_code = np.fromiter((lookup[n] for n in names), dtype=np.int32, count=len(names))
+    return np.repeat(run_code, np.diff(np.append(starts, len(a)))), distinct
+
+
+def _renamed_id_codes(parts: list[pd.DataFrame]) -> tuple[np.ndarray, np.ndarray]:
+    """(distinct IDs after the home-listing rename, one int32 code per row of the concatenated parts)."""
+    per_part = []
+    for p in parts:
+        codes, distinct = _run_codes(p["id"])
+        per_part.append((codes, [_US_ID.get(u, u) for u in distinct]))
+    ids = pd.Index(list(dict.fromkeys(n for _, names in per_part for n in names)))
+    out = np.concatenate([ids.get_indexer(names)[codes] for codes, names in per_part])
+    return ids.to_numpy(dtype=object), out.astype(np.int32)
+
+
+def _first_of_each(parts: list[pd.DataFrame], id_code: np.ndarray, starts: np.ndarray) -> np.ndarray:
+    """For the concatenated parts, True where the row is the first with its (id, fpr, date). The rows of one fiscal
+    year are tested together (fpr is part of the key, so the years are independent) by a sort rather than a hash:
+    lexsort is stable, so the first of each run of equal keys is the earliest row."""
+    keep = np.ones(starts[-1] + len(parts[-1]), dtype=bool)
+    fprs = [p["fpr"].to_numpy() for p in parts]
+    for year in np.unique(np.concatenate([np.unique(f) for f in fprs])):
+        at = [np.flatnonzero(f == year) for f in fprs]
+        rows = np.concatenate([lo + a for lo, a in zip(starts, at)])
+        date = np.concatenate([p["date"].to_numpy()[a] for p, a in zip(parts, at)])
+        order = np.lexsort((id_code[rows], date))
+        d, c = date[order], id_code[rows][order]
+        keep[rows[order[1:][(d[1:] == d[:-1]) & (c[1:] == c[:-1])]]] = False
+    return keep
 
 
 def load_members(archive: ParsedArchive, pulls: Sequence[ParsedPull]) -> pd.DataFrame:

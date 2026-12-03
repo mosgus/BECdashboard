@@ -1567,7 +1567,18 @@ Weight-based portfolios keep the dilute-to-make-room form.
     - The outcome is uncertain. If (c) falls short, the remaining options are:
       - an incremental rebuild (store past weeks' results, recompute only the recent window), which is complex;
       - free external compute (GitHub Actions on a schedule).
-  - **Frontend before phase 5 (planner, 2026-12-02):** **0229 accepted 2026-12-02** (render-checked). The Markets | Sectors & Themes tabs and the table are served from a fixed
+  - **Memory budget (planner, 2026-12-02):** Render shows no memory metrics on this plan. The web process measured about 230 MB locally
+    (`import app.main` plus requests), so the sector rebuild must peak at or below **240 MB**. Baseline: 506 MB (`contracts/tools/sector_mem_check.py`,
+    measuring unpickle of the parsed inputs plus `build_from_parsed` in a fresh process). Sorted integer codes for id/group shrink the breadth step
+    from +179 to +126 MB, and the text-ID `archive.hist` is about 71 MB of the parsed inputs. **0230 issued** (target 240 MB, exact snapshot sha
+    `dae3b4e201a769cb`; `PARTIAL` allowed with numbers).
+    - **0230 accepted 2026-12-02:** 226–230 MB, 1.9 s, sha unchanged, all port checks IDENTICAL. The cost: the breadth and rotation internals are now
+      NumPy integer-code tables, so a coworker model update must be **re-ported** against them, not pasted across.
+    - **Phase-5 requirement (planner, verified):** each pull's parsed hist is about 52k rows / 4.5 MB, and loading all pulls blows the budget after 2–3
+      more weeks. The rebuild must **fold pulls one at a time** (oldest first: new pull's renamed rows + previous merged frame, then
+      `drop_duplicates(['id','fpr','date'])`). That equals `load_hist` over all pulls in values and order (649,949 rows), and adds only thousands
+      of rows per pull. Keep raw parsed pulls stored for audit and delete; stream them; extend `sector_mem_check.py` to about 52 pulls.
+  - **Frontend before phase 5 (planner, 2026-12-02):** **0229 accepted 2026-12-02** (render-checked). **0231 issued** (phase 7a: pillar bars, rank history, breadth heatmap as React SVG with native `<title>`; `pct0` reproduces Python's `+.0%`, which rounds exact halves to even and keeps a sign on -0). 0232 will add the breadth-line and P/E small multiples with hover. The Markets | Sectors & Themes tabs and the table are served from a fixed
     `hard_data/sector_snapshot.json` via `GET /macro/sectors`, the same path the Markets tab took.
   - **Was open before phase 5 (now answered above):**
     1. **Render instance RAM.** His steps peak at about 420 MB RSS. If the instance is 512 MB, parse each upload once at upload time; 0225's per-file/merge split allows that.

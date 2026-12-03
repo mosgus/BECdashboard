@@ -225,6 +225,8 @@ def _norm(df):
     import pandas as pd
     df = df.copy()
     for c in df.columns:
+        if isinstance(df[c].dtype, pd.CategoricalDtype):  # contract 0230 may store ids compactly; compare values
+            df[c] = df[c].astype(object)
         if pd.api.types.is_datetime64_any_dtype(df[c]):
             df[c] = df[c].astype("datetime64[ns]")
         elif df[c].dtype == object or pd.api.types.is_string_dtype(df[c]):

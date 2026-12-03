@@ -26,7 +26,8 @@ from collections.abc import Sequence
 import numpy as np
 import pandas as pd
 
-from app.sector_breadth import NAMES, membership_on, weekly_eps
+from app.sector_breadth import (NAMES, _cells, _coded_members, _id_universe, _membership_codes, membership_on,
+                                weekly_eps)
 from app.sector_inputs import ALIASES, HOME, ParsedArchive, ParsedPull, order_pulls
 
 SECTORS = ["S5ENRS Index", "S5MATR Index", "S5INDU Index", "S5COND Index", "S5CONS Index", "S5HLTH Index",
@@ -82,9 +83,12 @@ def momentum(tr: pd.DataFrame, dates: pd.DatetimeIndex) -> pd.DataFrame:
 
 
 # ---------------------------------------------------------------- revision breadth
-def revisions(eps: dict, pit: pd.DataFrame) -> pd.DataFrame:
-    """25th percentile per group and date of company revisions to the blended 12M-forward estimate."""
-    out = []
+def _revisions(eps: dict, pit: pd.DataFrame, ids: pd.Index, groups: pd.Index) -> pd.DataFrame:
+    """revisions() on a membership frame of codes (group, date_pos, id): see sector_breadth for the codes. His long
+    (date, id, rev) rows are held as a dense (date, id) table (a date lies in one year, so it names one revision per
+    ID), and 'merge on (date, id)' is a lookup into it."""
+    grid = next(iter(eps.values())).index
+    table = np.full((len(grid), len(ids)), np.nan)
     for y in sorted(eps):
         if y + 1 not in eps:
             continue
@@ -92,24 +96,43 @@ def revisions(eps: dict, pit: pd.DataFrame) -> pd.DataFrame:
         d = a.index[a.index.year == y]
         if d.empty:
             continue
+        # his steps, on the rows of this year only: every row is weighted by its own date's w1, so computing blend and
+        # prev for all the weeks and then taking .loc[d] gives the same numbers as computing them for d alone (and
+        # keeps ~4/5 of every wide temporary out of memory)
         w1 = pd.Series(np.clip((pd.Timestamp(f"{y}-12-31") - d).days / 365, 0, 1), index=d)
-        blend = a.mul(w1.reindex(a.index), axis=0) + b.mul(1 - w1.reindex(a.index), axis=0)
+        a_d, a_13 = a.loc[d], a.shift(13).loc[d]
+        now = a_d.mul(w1, axis=0) + b.loc[d].mul(1 - w1, axis=0)
         # same weights 13 weeks earlier: same forward window, estimates as of 3 months before
-        prev = (a.shift(13).mul(w1.reindex(a.index), axis=0) + b.shift(13).mul(1 - w1.reindex(a.index), axis=0))
-        now, prev = blend.loc[d], prev.loc[d]
+        prev = a_13.mul(w1, axis=0) + b.shift(13).loc[d].mul(1 - w1, axis=0)
         # early in the year the 3-month-back estimate for next year predates our pull (Hist tabs start each
         # December); next year's weight is < 10% then, so use this year's revision alone
-        only = prev.isna() & a.shift(13).loc[d].notna() & a.loc[d].notna()
-        now, prev = now.mask(only, a.loc[d]), prev.mask(only, a.shift(13).loc[d])
+        only = prev.isna() & a_13.notna() & a_d.notna()
+        now, prev = now.mask(only, a_d), prev.mask(only, a_13)
         rev = (now - prev) / prev.abs()
         rev = rev.where(prev != 0)
-        # pandas 3 keeps NaN in stack (pandas 2 dropped it); drop it so rev_n counts only companies with an estimate
-        out.append(rev.stack().dropna().rename("rev").reset_index().rename(columns={"level_0": "date", "level_1": "id"}))
-    r = pd.concat(out, ignore_index=True)
-    r.columns = ["date", "id", "rev"]
-    m = pit.merge(r, on=["date", "id"])
-    g = m.groupby(["group", "date"])["rev"]
-    return pd.DataFrame({"revisions": g.quantile(0.25), "rev_median": g.median(), "rev_n": g.size()})
+        # his rev.stack().dropna() keeps only dates and IDs with a revision (pandas 3 keeps NaN in stack, pandas 2
+        # dropped it), so rev_n counts only companies with an estimate: NaN stays NaN here, and the lookup skips it
+        table[np.ix_(a.index.get_indexer(d), ids.get_indexer(rev.columns))] = rev.to_numpy()
+    known = pit["id"].to_numpy() >= 0
+    found = table[pit["date_pos"].to_numpy(), np.where(known, pit["id"].to_numpy(), 0)]
+    found[~known] = np.nan
+    row = np.flatnonzero(~np.isnan(found))
+    n_dates = len(grid)
+    key = pit["group"].to_numpy()[row].astype(np.int64) * n_dates + pit["date_pos"].to_numpy()[row]
+    cells, n, p25, median = _cells(key, found[row])
+    index = pd.MultiIndex.from_arrays([groups.take(cells // n_dates), grid.take(cells % n_dates)],
+                                      names=["group", "date"])
+    return pd.DataFrame({"revisions": p25, "rev_median": median, "rev_n": n}, index=index)
+
+
+def revisions(eps: dict, pit: pd.DataFrame) -> pd.DataFrame:
+    """25th percentile per group and date of company revisions to the blended 12M-forward estimate."""
+    ids, groups = _id_universe(eps), pd.Index(sorted(pit["group"].unique()))
+    grid = next(iter(eps.values())).index
+    coded = pd.DataFrame({"group": groups.get_indexer(pit["group"]).astype(np.int16),
+                          "date_pos": grid.get_indexer(pit["date"]).astype(np.int32),
+                          "id": ids.get_indexer(pit["id"]).astype(np.int32)})
+    return _revisions(eps, coded, ids, groups)
 
 
 # ---------------------------------------------------------------- earnings trend
@@ -222,13 +245,18 @@ def value(rel: pd.DataFrame, dates: pd.DatetimeIndex) -> pd.DataFrame:
 # ---------------------------------------------------------------- scores
 def scores(hist: pd.DataFrame, members: pd.DataFrame, archive: ParsedArchive,
            pulls: Sequence[ParsedPull]) -> pd.DataFrame:
-    mem = members
-    eps = weekly_eps(hist)
-    dates = eps[max(eps)].index
-    dates = dates[dates >= "2022-01-01"]
-    pit = membership_on(mem, dates)
+    return scores_of(weekly_eps(hist), members, archive, pulls)
 
-    rev = revisions(eps, pit)
+
+def scores_of(eps: dict, members: pd.DataFrame, archive: ParsedArchive, pulls: Sequence[ParsedPull]) -> pd.DataFrame:
+    """scores from the weekly frames, which the breadth model shares (so they are built once)."""
+    mem = members
+    grid = eps[max(eps)].index
+    dates = grid[grid >= "2022-01-01"]
+    ids, groups = _id_universe(eps), pd.Index(sorted(mem["group"].unique()))
+    pit = _membership_codes(_coded_members(mem, ids, groups), dates, grid.get_indexer(dates))
+
+    rev = _revisions(eps, pit, ids, groups)
     # pandas 3 keeps NaN in stack (pandas 2 dropped it): a group-date with no total-return value is not a row
     mom = momentum(total_return(archive, pulls), dates).stack().dropna().rename("momentum")
     mom.index.names = ["date", "group"]
@@ -237,7 +265,8 @@ def scores(hist: pd.DataFrame, members: pd.DataFrame, archive: ParsedArchive,
     df = rev.join(mom.swaplevel(), how="outer").reset_index()
     df = df[df["date"].isin(dates)].sort_values("date")
     df = pd.merge_asof(df, tr, on="date", by="group", direction="backward")
-    n = pit.groupby(["group", "date"]).size().rename("members").reset_index()
+    n = pit.groupby(["group", "date_pos"]).size().rename("members").reset_index()
+    n = pd.DataFrame({"group": groups.take(n["group"]), "date": grid.take(n["date_pos"]), "members": n["members"]})
     df = df.merge(n, on=["group", "date"], how="left")
     df = df.merge(value(value_inputs(archive, pulls), dates), on=["date", "group"], how="left")
 
