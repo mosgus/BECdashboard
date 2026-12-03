@@ -3,7 +3,9 @@
 Two halves, because his code needs pandas 2.2.3 and the backend runs pandas 3:
 
   /tmp/ms2_venv/bin/python contracts/tools/sector_port_check.py ref      # his readers -> /tmp/sector_ref.pkl
-  cd backend && DATABASE_URL="" .venv/bin/python ../contracts/tools/sector_port_check.py inputs   # ours vs ref
+  cd backend && DATABASE_URL="" .venv/bin/python ../contracts/tools/sector_port_check.py inputs   # 0225 readers vs ref
+  cd backend && DATABASE_URL="" .venv/bin/python ../contracts/tools/sector_port_check.py breadth  # 0226 group_metrics vs ref
+  cd backend && DATABASE_URL="" .venv/bin/python ../contracts/tools/sector_port_check.py rotation # 0227 scores + backtest vs ref
 
 Setup (lost on reboot; rebuild like this):
   - /tmp/ms2_probe: copy of "reference files/new integration/Market Scorecards 2" with code/, 2_data/ (cp -Rp keeps
@@ -40,7 +42,9 @@ def ref() -> None:
         return openpyxl.load_workbook(p, read_only=True, data_only=True)
 
     out = {"hist": bg.load_hist(), "members": bg.load_members(), "pull_order": [p.name for p in bg.update_files()],
-           "pulls": {}}
+           "pulls": {}, "group_metrics": bg.group_metrics()}
+    out["scores"] = m.scores()
+    out["backtest"] = m.backtest(out["scores"], m.total_return())
     for f in bg.update_files():
         wb = book(f)
         d = bg.update_date(wb)
@@ -151,11 +155,86 @@ def inputs() -> int:
     return 1 if fails else 0
 
 
+def _parsed():
+    sys.path.insert(0, str(Path.cwd()))
+    from app.sector_inputs import load_hist, load_members, parse_archive, parse_pull
+    archive = parse_archive({k: (DATA / v).read_bytes() for k, v in ARCHIVE.items()})
+    pulls = [parse_pull(p.read_bytes()) for p in sorted(PULLS.glob("Sector_Theme_Update_*"))]
+    return load_hist(archive, pulls), load_members(archive, pulls)
+
+
+def breadth() -> int:
+    """Contract 0226: sector_breadth.group_metrics on our parsed inputs vs his unrounded group_metrics()."""
+    import pandas as pd
+    sys.path.insert(0, str(Path.cwd()))
+    from app.sector_breadth import group_metrics
+    r = pickle.loads(REF.read_bytes())
+    if "group_metrics" not in r:
+        sys.exit("ref pickle predates the breadth mode: re-run `ref`")
+    hist, members = _parsed()
+    t0 = time.perf_counter()
+    ours = group_metrics(hist, members)
+    elapsed = time.perf_counter() - t0
+    a, b = _norm(r["group_metrics"]).reset_index(drop=True), _norm(ours).reset_index(drop=True)
+    print(f"group_metrics: ref {a.shape}, ours {b.shape}, {elapsed:.1f} s")
+    try:
+        pd.testing.assert_frame_equal(a, b, check_dtype=False, check_exact=True)
+        print("RESULT: IDENTICAL (exact, NaN positions included)")
+        return 0
+    except AssertionError as e:
+        print("RESULT: DIFFERS:", "\n".join(str(e).splitlines()[:8]))
+        return 1
+
+
+def rotation() -> int:
+    """Contract 0227: sector_rotation.scores / backtest on our parsed inputs vs his unrounded output.
+    Exact on every column except `value` (BI relative-value z-score), held to abs 1e-12: pandas 3's mean/std reductions differ from
+    pandas 2's in the last bits (max seen 9e-15; plain numpy matches neither), and no rank, score or overall_rank changes."""
+    import numpy as np
+    import pandas as pd
+    sys.path.insert(0, str(Path.cwd()))
+    from app.sector_inputs import load_hist, load_members, parse_archive, parse_pull
+    from app.sector_rotation import backtest, scores, total_return
+    r = pickle.loads(REF.read_bytes())
+    if "scores" not in r:
+        sys.exit("ref pickle predates the rotation mode: re-run `ref`")
+    archive = parse_archive({k: (DATA / v).read_bytes() for k, v in ARCHIVE.items()})
+    pulls = [parse_pull(p.read_bytes()) for p in sorted(PULLS.glob("Sector_Theme_Update_*"))]
+    hist, members = load_hist(archive, pulls), load_members(archive, pulls)
+    t0 = time.perf_counter()
+    s = scores(hist, members, archive, pulls)
+    bt = backtest(s, total_return(archive, pulls))
+    elapsed = time.perf_counter() - t0
+    fails = 0
+    for name, a, b, loose in (("scores", r["scores"], s, ["value"]), ("backtest", r["backtest"], bt, [])):
+        a, b = _norm(a).reset_index(drop=True), _norm(b).reset_index(drop=True)
+        print(f"{name}: ref {a.shape}, ours {b.shape}")
+        try:
+            pd.testing.assert_frame_equal(a.drop(columns=loose), b.drop(columns=loose), check_dtype=False, check_exact=True)
+            for c in loose:
+                d = float(np.nanmax(np.abs(a[c].astype(float).values - b[c].astype(float).values)))
+                same_nan = bool((a[c].isna() == b[c].isna()).all())
+                ok = d <= 1e-12 and same_nan
+                print(f"  {c}: max abs diff {d:.2e}, NaN positions equal {same_nan} -> {'OK' if ok else 'FAIL'}")
+                fails += not ok
+            print(f"  IDENTICAL (exact{' except ' + ', '.join(loose) if loose else ''})")
+        except AssertionError as e:
+            fails += 1
+            print("  DIFFERS:", "\n".join(str(e).splitlines()[:8]))
+    print(f"scores + backtest {elapsed:.1f} s")
+    print("RESULT:", "IDENTICAL" if not fails else f"{fails} FAILED")
+    return 1 if fails else 0
+
+
 if __name__ == "__main__":
     mode = sys.argv[1] if len(sys.argv) > 1 else ""
     if mode == "ref":
         ref()
     elif mode == "inputs":
         sys.exit(inputs())
+    elif mode == "breadth":
+        sys.exit(breadth())
+    elif mode == "rotation":
+        sys.exit(rotation())
     else:
-        sys.exit("usage: sector_port_check.py ref|inputs")
+        sys.exit("usage: sector_port_check.py ref|inputs|breadth|rotation")

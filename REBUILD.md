@@ -1529,13 +1529,28 @@ Weight-based portfolios keep the dilute-to-make-room form.
     - **Rebuild:** separate from Markets, in a subprocess.
   - **Phases:**
     1. Readers: **0225 accepted 2026-12-02.** It is IDENTICAL to his pandas-2.2.3 readers on the real archive and 3 pulls; check with `contracts/tools/sector_port_check.py ref|inputs`. Parsing the archive alone takes about 5.8 s and peaks at about 350 MB, so parse each upload once at upload time, in a subprocess, and rebuild from the stored parsed frames. Real pulls store `Settings!B3`/`B4` as text dates.
-    2. Breadth port.
-    3. Rotation port.
+    2. Breadth port: **0226 accepted 2026-12-02** (IDENTICAL, exact, 4,806 rows). pandas 3's `DataFrame.stack()` keeps NaN, while pandas 2 dropped it. That is the whole cause of the silent drift: in his `revisions()` it adds 29–47k NaN rows and 4 extra weeks. With `.stack().dropna()`, his code on pandas 3 gives exactly his pandas-2 output (4,806 rows, difference 0). `bi_rotation` stacks too (`revisions`, `momentum`), so phase 3 needs the same fix. Planner check: `sector_port_check.py breadth`.
+    3. Rotation port: **0227 accepted 2026-12-02** (scores exact except `value` ≤9e-15; backtest exact). The full model from parsed inputs takes 3.3 s and peaks at **490 MB**. His `bi_rotation` on pandas 3, with only `.stack().dropna()` (two sites, `revisions` and `momentum`), is bit-identical for total_return, trend_inputs, value_inputs and backtest. `scores` is identical except `value` (the BI z-score), which differs ≤9e-15 from pandas-3 mean/std reductions; plain numpy matches neither version, and no rank changes. So `value` is held to 1e-12. Planner check: `sector_port_check.py rotation`.
     4. Page snapshot.
     5. Storage, routes, gap check and rebuild job.
     6–7. Frontend.
     8. Data-dialog rows, plus a sector freshness warning.
-  - **Open, needed before phase 5:**
+  - **Answered 2026-12-02 (Gunnar):**
+    - **Render has 512 MB of RAM.**
+    - **A non-developer does the weekly pull** (the coworker, or an analyst using the web app). Upload errors, the gap check and the
+      freshness warning must therefore read for a non-technical person.
+  - **Memory is the phase-5 blocker (planner, measured 2026-12-02).**
+    - Parsing one weekly pull peaks at about 100 MB, which is fine.
+    - Parsing the archive peaks at about 350 MB. It is one-time, so a developer can run it locally, CLI-style like 0220, and store the parsed result.
+    - **The model itself is the problem.** From already-parsed frames (a 33.5 MB pickle), `load_hist` plus `group_metrics` peaks at about
+      **470–515 MB**: the 650k-row hist and its copies, plus the 334k-row membership merges. Rotation comes on top of that.
+    - So the sector rebuild cannot run inside the 512 MB web instance as things stand. The options:
+      a. a bigger Render instance;
+      b. run the rebuild in a separate Render worker or cron job with its own memory;
+      c. a memory-optimisation contract (categorical IDs, dropping intermediates), guarded by the exact check, with an uncertain gain.
+      
+      Before choosing, check the live web process's own memory use in Render's Metrics tab.
+  - **Was open before phase 5 (now answered above):**
     1. **Render instance RAM.** His steps peak at about 420 MB RSS. If the instance is 512 MB, parse each upload once at upload time; 0225's per-file/merge split allows that.
     2. **Who does the weekly Bloomberg pull,** and is the cadence weekly? This sets the freshness threshold. Pulls look back 120 days, so a gap longer than that needs a bigger look-back.
 
