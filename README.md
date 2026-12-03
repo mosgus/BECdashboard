@@ -8,7 +8,7 @@ Macro page with country, sector and theme scorecards that are updated weekly fro
 |---|---|
 | **Live app** | https://blueeaglecapital.onrender.com |
 | **Backend API** | https://blue-eagle-backend.onrender.com (interactive docs at `/docs`) |
-| **Hosting** | Render: https://dashboard.render.com (backend, frontend and Postgres, in one account) |
+| **Hosting/Dashboard** | https://dashboard.render.com (backend, frontend and Postgres, in one account via GitHub) |
 | **Repository** | https://github.com/mosgus/BECdashboard (branch `main`) |
 
 The code is a ground-up rewrite of an earlier prototype. The prototype is kept, frozen and
