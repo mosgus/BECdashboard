@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select, update
 
-from app import sector_job, sector_pipeline_compute, sector_pipeline_db, sector_state, sector_store
+from app import sector_job, sector_pipeline_compute, sector_pipeline_db, sector_state, sector_store, sector_blob
 from app.db import get_engine, session
 from app.heavy_jobs import holder
 from app.main import app
@@ -309,7 +309,7 @@ def test_the_compute_steps_turn_files_into_files(tmp_path, monkeypatch):
     sector_pipeline_compute.parse(tmp_path, 13)
     sector_pipeline_compute.fold(tmp_path, 13)
 
-    state = pickle.loads((tmp_path / "state.pkl").read_bytes())
+    state = sector_blob.loads((tmp_path / "state.pkl").read_bytes())
     assert state.pull_ids == (11, 12, 13) and state.last_pulled == pulls[2].pulled
     assert not list(tmp_path.glob("*.tmp"))                                       # written atomically: no temp file left
     expected = fold_all(arch, [pulls[0], pulls[1], parsed((tmp_path / "pull_13.xlsx").read_bytes())])

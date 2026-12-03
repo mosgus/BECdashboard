@@ -1584,6 +1584,9 @@ Weight-based portfolios keep the dilute-to-make-room form.
       The planner's judge had measured compute only. **Binding for 5b-2:** no process holds both the DB stack and the model. Chain short
       processes: export (DB, 132 MB) → initial (190) → one fold per pull (218) → rebuild (222) → import (DB). A one-process re-fold of 52
       measured 290 MB, so re-folds are also chained. The memory judge must be extended to run that chain against a throwaway DB.
+    - **Production load, 2026-12-03:** migrations 0014–0016 ran on production. The archive load then failed: inserting the 23 MB pickle from home → Render's external
+      Postgres gave `SSL connection has been closed unexpectedly` (rolled back, nothing stored). Fix: **0238** gzip-compresses every sector blob, streamed (Rev 1: whole-buffer zlib raised step peaks to 236 MB; streaming gzip measured ≤213)
+      (archive 23 → 4.0 MB, a 52-pull state 26 → 5.6 MB; `loads` still accepts plain pickles). 0238 ACCEPTED 2026-12-03 (steps ≤211 MB, sha identical). Once deployed, re-run only the CLI load.
     - **Gunnar, 2026-12-03:** asked why the setup is so heavy for a low-priority tab. The planner owned the stacked complexity, which came from
       non-developer uploads plus in-app updates plus 512 MB with no extra infra. Options offered: freeze the static snapshot / developer re-runs
       `build_sector_snapshot.py` / finish the in-app flow. **He chose to finish it** ("see what happens"). **0237 issued (5c):** the Data dialog's

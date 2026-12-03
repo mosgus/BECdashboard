@@ -15,7 +15,6 @@ Tier 1: app.sector_inputs only. No database, so no app.config.
 """
 
 import json
-import pickle
 import shutil
 import subprocess
 import sys
@@ -26,6 +25,7 @@ from io import BytesIO
 from pathlib import Path
 
 from app.sector_inputs import ParsedPull, SectorInputError, parse_pull
+from app.sector_blob import dumps
 
 _BACKEND_DIR = Path(__file__).resolve().parents[1]
 _STDERR_LINES = 6
@@ -79,7 +79,7 @@ def main(argv: list[str]) -> int:
     except SectorInputError as error:
         print(json.dumps({"error": str(error)}))
         return 2
-    target.write_bytes(pickle.dumps(parsed, protocol=pickle.HIGHEST_PROTOCOL))
+    target.write_bytes(dumps(parsed))
     print(json.dumps({"pulled": _iso(parsed.pulled), "starts": _iso(parsed.starts)}))
     return 0
 

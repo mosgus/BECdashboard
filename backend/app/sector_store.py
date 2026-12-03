@@ -15,7 +15,6 @@ The readers yield pulls one at a time, oldest first, because the rebuild folds t
 Tier 2: app.db, app.models, app.macro_store, app.sector_inputs, app.sector_ingest. No HTTP, no rebuild.
 """
 
-import pickle
 import threading
 from collections.abc import Iterator
 from dataclasses import dataclass
@@ -24,6 +23,7 @@ from datetime import date, datetime
 from sqlalchemy import select, update
 
 from app import sector_ingest
+from app.sector_blob import loads
 from app.db import session
 from app.heavy_jobs import heavy_slot
 from app.macro_store import (
@@ -213,7 +213,7 @@ def load_archive() -> ParsedArchive | None:
         return None
     if row[1] != PARSE_VERSION:
         raise RuntimeError("The stored sector archive was written by an older parser: load it again with app.sector_archive_load.")
-    return pickle.loads(bytes(row[0]))  # written only by this app's own code into its own database
+    return loads(bytes(row[0]))  # written only by this app's own code into its own database
 
 
 def iter_live_pulls() -> Iterator[ParsedPull]:
@@ -226,7 +226,7 @@ def iter_live_pulls() -> Iterator[ParsedPull]:
                 blob, content = db.scalar(select(SectorPull.parsed).where(SectorPull.id == pull_id)), None
             else:
                 blob, content = None, db.scalar(select(SectorPull.content).where(SectorPull.id == pull_id))
-        yield pickle.loads(bytes(blob)) if content is None else parse_pull(bytes(content))
+        yield loads(bytes(blob)) if content is None else parse_pull(bytes(content))
 
 
 def prune_parsed(now: datetime, keep_weeks: int = 8, folded_ids: set[int] | None = None) -> int:

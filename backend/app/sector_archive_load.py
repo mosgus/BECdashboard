@@ -16,7 +16,6 @@ Tier 3: app.db, app.sector_inputs, app.sector_store.
 """
 
 import argparse
-import pickle
 import re
 import sys
 from datetime import datetime, timezone
@@ -26,6 +25,7 @@ from app.db import is_enabled
 from app.sector_inputs import ARCHIVE_FILES, SectorInputError, parse_archive
 from app.macro_store import InvalidSignature, UploadTooLarge
 from app.sector_store import DuplicatePull, HistoryGap, store_archive, store_pull
+from app.sector_blob import dumps
 
 PULL_PREFIX = "sector_theme_update_"
 _DATE_IN_NAME = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -65,7 +65,7 @@ def main(argv: list[str]) -> int:
         print(f"The archive could not be read: {error}", file=sys.stderr)
         return 1
     try:
-        info = store_archive(pickle.dumps(archive, protocol=pickle.HIGHEST_PROTOCOL), args.by, now)
+        info = store_archive(dumps(archive), args.by, now)
     except InvalidSignature as error:
         print(error, file=sys.stderr)
         return 1

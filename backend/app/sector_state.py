@@ -18,7 +18,6 @@ Tier 3: app.sector_inputs, app.sector_snapshot, and (for the stored state, impor
 
 import dataclasses
 import json
-import pickle
 import sys
 from dataclasses import dataclass
 from datetime import date, datetime, timezone
@@ -26,6 +25,7 @@ from datetime import date, datetime, timezone
 import pandas as pd
 
 from app.sector_inputs import VALUE_TABS, ParsedArchive, ParsedPull, load_hist, parse_pull
+from app.sector_blob import dumps, loads
 from app.sector_snapshot import build_from_parsed
 
 STATE_VERSION = 1  # bump when SectorState / fold change what a state holds: stored states are then rebuilt from the archive
@@ -115,7 +115,7 @@ def load_state() -> SectorState | None:
         return None
     blob = row[0]
     del row  # no copy of the ~20 MB blob (bytes() would hold two): it is unpickled where it was read
-    return pickle.loads(blob)  # written only by this app's own code into its own database
+    return loads(blob)  # written only by this app's own code into its own database
 
 
 def _stored_pull_ids() -> list[int] | None:
@@ -142,7 +142,7 @@ def _load_pull(pull_id: int) -> ParsedPull:
     with session() as db:
         version = db.scalar(select(SectorPull.parse_version).where(SectorPull.id == pull_id))
         if version == PARSE_VERSION:
-            return pickle.loads(db.scalar(select(SectorPull.parsed).where(SectorPull.id == pull_id)))
+            return loads(db.scalar(select(SectorPull.parsed).where(SectorPull.id == pull_id)))
         return parse_pull(bytes(db.scalar(select(SectorPull.content).where(SectorPull.id == pull_id))))
 
 
@@ -189,7 +189,7 @@ def update(now: datetime) -> str:
         state = fold(state, pull, pull_id)
         del pull
     # Pickle, then let the state go, then insert: the insert copies the blob, and the state is ~60 MB nobody needs any more.
-    blob, folded = pickle.dumps(state, protocol=pickle.HIGHEST_PROTOCOL), set(state.pull_ids)
+    blob, folded = dumps(state), set(state.pull_ids)
     through = None if state.last_pulled is None else state.last_pulled.date()
     pull_ids = state.pull_ids
     del state

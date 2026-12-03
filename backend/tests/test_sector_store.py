@@ -4,7 +4,7 @@ from datetime import date, datetime, timedelta, timezone
 import pytest
 from sqlalchemy import select, update
 
-from app import sector_archive_load, sector_ingest, sector_inputs
+from app import sector_archive_load, sector_ingest, sector_inputs, sector_blob
 from app.db import get_engine, session
 from app.macro_store import MAX_UPLOAD_BYTES, InvalidSignature, UploadLocked, UploadTooLarge
 from app.models import Base, SectorPull
@@ -244,7 +244,7 @@ def test_the_stored_parse_is_what_the_child_wrote(db_mode):
     store("a.xlsx", good_pull(d(2026, 11, 18)))
     with session() as db:
         blob = db.scalar(select(SectorPull.parsed))
-    stored = pickle.loads(bytes(blob))
+    stored = sector_blob.loads(blob)
     assert stored.pulled == sector_inputs.pd.Timestamp("2026-11-18") and list(stored.bdh) == ["Price (BDH)"]
 
 

@@ -18,7 +18,6 @@ Tier 3: app.sector_inputs, app.sector_state.
 
 import json
 import os
-import pickle
 import resource
 import sys
 import time
@@ -32,15 +31,19 @@ def _peak_mb() -> int:
 
 
 def _load(path: Path):
+    from app.sector_blob import load
+
     with open(path, "rb") as f:
-        return pickle.load(f)  # written only by this app's own steps
+        return load(f)  # written only by this app's own steps
 
 
 def _dump_atomically(obj, path: Path) -> None:
     """Pickle to a temporary file in the same folder, then rename over the target: a step killed halfway never leaves a torn file."""
+    from app.sector_blob import dump
+
     temp = path.with_name(path.name + ".tmp")
     with open(temp, "wb") as f:
-        pickle.dump(obj, f, protocol=pickle.HIGHEST_PROTOCOL)
+        dump(obj, f)
     os.replace(temp, path)
 
 
