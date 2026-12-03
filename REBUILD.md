@@ -1502,8 +1502,42 @@ Weight-based portfolios keep the dilute-to-make-room form.
   - The rules live in the frontend, in `lib/macroWarnings.ts`, over the existing `GET /macro/data`. There is no new route.
   - **Known risk:** his own data sits just above the 95% floor (Canada 95.1%, U.K. 95.4%), so the coverage line may appear
     intermittently. If Gunnar finds it noisy, revisit the floor.
-- **Sectors & Themes is next after 0224 (Gunnar, 2026-12-02).** It still needs the multi-file upload and dating redesign noted above before
-  any contract.
+- **Macro: Sectors & Themes (decided 2026-12-02; phase 1 = contract 0225).** This ports the coworker's `code/breadth/` model:
+  - a Bloomberg Intelligence sector-rotation replica covering the 11 S&P sectors and 10 GS themes;
+  - four pillars for sectors and three for themes, each with rank colours;
+  - revision breadth and forward P/E relative to the S&P 500.
+  - **UI (Gunnar):** the Macro page gets two top-level tabs, **Markets** and **Sectors & Themes**. Markets holds everything the page shows today, unchanged. Sectors & Themes then has a **Sectors | Themes** switch and his page's sections:
+    - the rank-coloured table (top 3 green, bottom 3 red);
+    - pillar bars;
+    - 12-month rank history;
+    - the breadth heatmap and lines;
+    - forward P/E relative to the S&P 500.
+    
+    It is built natively in React like Markets. Dropped: the backtest (not on his page), his Excel export and his iframe-combined page.
+  - **Port, not vendor (planner, from a measurement).** In `/tmp`, his model reproduced his three CSVs **exactly** (max difference 0) from the real archive and all three pulls, on his pinned pandas 2.2.3.
+    - On our pandas 3.0.5 it crashes at `bbg_groups.py:110`, a concat of empty parts.
+    - With a one-line fix it runs, but the breadth table comes out a different shape and ranks are off by up to 15.
+    
+    So "run his code unmodified" is not available. Since it needs pandas-3 changes held to exact equality either way, a real port (owned, tested, reading bytes rather than his folder layout) is better than a patched vendor copy. Each phase is planner-checked against frames from the pandas 2.2.3 reference run (`/tmp/ms2_venv`, `/tmp/ms2_probe`; pandas 2 pickles load in pandas 3).
+  - **Dating is not the hard part.** The planner's earlier framing was wrong. Only the archive's two "today" snapshots use mtimes, both 2026-11-11, which becomes the constant `ARCHIVE_DATE`. Pulls carry their own date in `Settings!B3`, and it matches all three filenames.
+    - His glob is case-sensitive off Windows: his `..._2026-12-02_Values.xlsx` was silently skipped on macOS. Uploads that we name ourselves avoid this.
+  - **The data model.**
+    - **Archive:** 5 workbooks, about 12 MB, uploaded once as a set.
+    - **Weekly pulls:** append-only, about 0.7 MB each. All of them are kept forever, because each is the only record of membership and earnings trend on its date.
+    - **Upload checks:** the pull must be a values copy and must pass the gap check: `Settings!B4` must be on or before the end of the stored history. Required tabs are checked too, but must tolerate older pulls; the real 2026-11-18 pull lacks `EBITDA/Sales/PB (BDH)` and `Hist Y-1`, and his loaders skip what is absent.
+    - **Fixing a bad pull:** a signed delete of the newest pull only.
+    - **Rebuild:** separate from Markets, in a subprocess.
+  - **Phases:**
+    1. Readers: **0225 accepted 2026-12-02.** It is IDENTICAL to his pandas-2.2.3 readers on the real archive and 3 pulls; check with `contracts/tools/sector_port_check.py ref|inputs`. Parsing the archive alone takes about 5.8 s and peaks at about 350 MB, so parse each upload once at upload time, in a subprocess, and rebuild from the stored parsed frames. Real pulls store `Settings!B3`/`B4` as text dates.
+    2. Breadth port.
+    3. Rotation port.
+    4. Page snapshot.
+    5. Storage, routes, gap check and rebuild job.
+    6–7. Frontend.
+    8. Data-dialog rows, plus a sector freshness warning.
+  - **Open, needed before phase 5:**
+    1. **Render instance RAM.** His steps peak at about 420 MB RSS. If the instance is 512 MB, parse each upload once at upload time; 0225's per-file/merge split allows that.
+    2. **Who does the weekly Bloomberg pull,** and is the cadence weekly? This sets the freshness threshold. Pulls look back 120 days, so a gap longer than that needs a bigger look-back.
 
 **Historical Optimize: Min/Max weight are whole-portfolio shares (Gunnar, 2026-12-01; contract 0214).** The backend
 applies `min_weight`/`max_weight` to the invested sleeve, but the trade table shows whole-portfolio weights, cash included.
