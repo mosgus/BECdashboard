@@ -25,6 +25,7 @@ from sqlalchemy import select, update
 
 from app import sector_ingest
 from app.db import session
+from app.heavy_jobs import heavy_slot
 from app.macro_store import (
     MAX_UPLOAD_BYTES,
     Gate,
@@ -43,6 +44,7 @@ from app.sector_pipeline_db import prune_parsed_rows
 PARSE_VERSION = 1  # bump when ParsedPull / ParsedArchive change shape; older pull rows are then re-parsed from `content` on read
 
 _SLOT = "sector_pulls"  # the name UploadLocked carries
+INGEST_WAIT_S = 60  # how long an upload waits for the heavy-job slot before it is refused as busy
 _DEFAULT_FILENAME = "sector_theme_update.xlsx"
 
 # One process, one writer at a time (see macro_store._LOCK): reading the gate and inserting must be one step. The parse is
@@ -155,7 +157,10 @@ def store_pull(filename: str, content: bytes, uploaded_by: str, now: datetime, *
             verdict = gate(_window_opened_at(db), now)
             if not verdict.allowed:
                 raise UploadLocked(_SLOT, verdict.locked_until)
-    parsed_blob, pulled, starts = sector_ingest.parse_in_child(content)  # outside the lock; SectorInputError propagates
+    # Outside the store lock; SectorInputError propagates. A parse peaks near 100 MB, which beside the web process and a running
+    # rebuild would overflow 512 MB, so it takes the shared heavy-job slot; HeavyBusy (after INGEST_WAIT_S) propagates too.
+    with heavy_slot("sector_ingest", timeout_s=INGEST_WAIT_S):
+        parsed_blob, pulled, starts = sector_ingest.parse_in_child(content)
     with _LOCK, session() as db:
         # Another upload may have landed during the parse, so the decision that counts is this one, made just before the insert.
         verdict = gate(_window_opened_at(db), now)

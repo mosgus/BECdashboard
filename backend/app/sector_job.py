@@ -40,8 +40,8 @@ from app import sector_pipeline_db, sector_state, sector_store
 from app.db import session
 from app.heavy_jobs import heavy_slot
 from app.jobrun import record_run
-from app.macro_build import RETRY_FAILED_AFTER
-from app.models import SectorSnapshot
+from app.macro_build import RETRY_FAILED_AFTER, BuildRun, _as_utc
+from app.models import JobRun, SectorSnapshot
 
 logger = logging.getLogger(__name__)
 
@@ -77,6 +77,23 @@ def snapshot_body(snapshot_id: int) -> bytes:
     if body is None:
         raise KeyError(snapshot_id)
     return bytes(body)
+
+
+def last_run() -> BuildRun | None:
+    """The newest recorded update run, whatever its outcome, shaped like macro_build.last_build."""
+    with session() as db:
+        row = db.execute(
+            select(JobRun.status, JobRun.started_at, JobRun.finished_at, JobRun.detail)
+            .where(JobRun.job_name == JOB_NAME).order_by(JobRun.started_at.desc(), JobRun.id.desc()).limit(1)).first()
+    if row is None:
+        return None
+    detail = row.detail if isinstance(row.detail, dict) else {}
+    result = detail.get("result")
+    error = detail.get("error")
+    message = error.get("message") if isinstance(error, dict) else None
+    lines = [line.strip() for line in message.splitlines() if line.strip()] if isinstance(message, str) else []
+    return BuildRun(row.status, _as_utc(row.started_at), _as_utc(row.finished_at),
+                    result if isinstance(result, str) and result else None, lines[-1] if lines else None)
 
 
 # --------------------------------------------------------------------------- the chain

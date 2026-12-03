@@ -1584,6 +1584,14 @@ Weight-based portfolios keep the dilute-to-make-room form.
       The planner's judge had measured compute only. **Binding for 5b-2:** no process holds both the DB stack and the model. Chain short
       processes: export (DB, 132 MB) → initial (190) → one fold per pull (218) → rebuild (222) → import (DB). A one-process re-fold of 52
       measured 290 MB, so re-folds are also chained. The memory judge must be extended to run that chain against a throwaway DB.
+    - **Gunnar, 2026-12-03:** asked why the setup is so heavy for a low-priority tab. The planner owned the stacked complexity, which came from
+      non-developer uploads plus in-app updates plus 512 MB with no extra infra. Options offered: freeze the static snapshot / developer re-runs
+      `build_sector_snapshot.py` / finish the in-app flow. **He chose to finish it** ("see what happens"). **0237 issued (5c):** the Data dialog's
+      Markets | Sectors & Themes switch, `SectorDataSection` (upload, delete-newest, status, history, refresh-workbook link), the view's
+      freshness warning and "Data as of" line, and the header label "Updating Sectors & Themes".
+    - **0236 accepted 2026-12-03 (5b-2b)** (planner end to end over HTTP: 3 real uploads → 201, duplicate → 409, run_once → served sha exact): the routes `GET /macro/sectors/data`, `POST /macro/sectors/pulls` (raw body, signed), `POST /macro/sectors/pulls/delete-newest`
+      and `GET /macro/sectors/template` (his `Sector_Theme_Update.xlsx`, formulas only). Errors mirror Markets: 400/413/422/409/429. The upload's
+      parse child takes `heavy_slot('sector_ingest')` and waits up to 60 s; otherwise it returns 503 "busy, try again". Every change calls `sector_job.request_update()`.
     - **0235 accepted 2026-12-03 (5b-2a)** (pipeline check PASS: steps 54–196 MB, served sha exact; suite 1310): `sector_pipeline_db` (export/import, no pandas), `sector_pipeline_compute` (initial/parse/fold/rebuild, no DB),
       `sector_job` (the orchestrator; it holds the app-wide `heavy_jobs.heavy_slot` for the whole chain), and the `sector_snapshots` table.
       `GET /macro/sectors` serves the newest stored snapshot (falling back to the hard_data file) and heals a stale key. Markets

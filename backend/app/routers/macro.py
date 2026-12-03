@@ -10,6 +10,7 @@ import hashlib
 import io
 import logging
 import zipfile
+from contextlib import contextmanager
 from dataclasses import asdict
 from datetime import datetime, timezone
 from functools import lru_cache
@@ -20,8 +21,9 @@ from sqlalchemy import select
 from sqlalchemy.exc import DBAPIError, OperationalError, ProgrammingError
 from starlette.concurrency import run_in_threadpool
 
-from app import macro_price_job, macro_store, sector_job
+from app import macro_price_job, macro_store, sector_job, sector_store
 from app.db import is_enabled, session
+from app.heavy_jobs import HeavyBusy
 from app.macro_build import (
     current_inputs_key,
     last_build,
@@ -31,7 +33,8 @@ from app.macro_build import (
 )
 from app.macro_inputs import SLOTS, MacroInputError, template_workbook
 from app.macro_prices import price_coverage
-from app.models import MacroSnapshot
+from app.models import MacroSnapshot, SectorSnapshot
+from app.sector_inputs import SectorInputError
 from app.schemas import (
     MacroActivity,
     MacroBuild,
@@ -41,12 +44,17 @@ from app.schemas import (
     MacroPrices,
     MacroSlot,
     MacroVersion,
+    SectorArchiveOut,
+    SectorDataStatus,
+    SectorPullOut,
 )
 
 router = APIRouter(prefix="/macro", tags=["macro"])
 
 SNAPSHOT_PATH = Path(__file__).resolve().parents[2] / "hard_data" / "macro_scorecard.json"
 SECTOR_SNAPSHOT_PATH = Path(__file__).resolve().parents[2] / "hard_data" / "sector_snapshot.json"
+SECTOR_TEMPLATE_PATH = Path(__file__).resolve().parents[2] / "hard_data" / "sector_theme_update_template.xlsx"
+SECTOR_TEMPLATE_NAME = "Sector_Theme_Update.xlsx"
 XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 ZIP_NAME = "macro_sample_data.zip"
 _SLOT_BY_ID = {slot.id: slot for slot in SLOTS}
@@ -191,6 +199,94 @@ def get_sector_snapshot(if_none_match: str | None = Header(default=None)) -> Res
     if _etag_matches(if_none_match, etag):
         return Response(status_code=304, headers=headers)
     return Response(content=body, media_type="application/json", headers=headers)
+
+
+# --------------------------------------------------------------------------- sectors & themes: data routes (contract 0236)
+
+
+def _newest_sector_snapshot_built_at() -> datetime | None:
+    with session() as db:
+        built_at = db.scalar(select(SectorSnapshot.built_at).order_by(SectorSnapshot.id.desc()).limit(1))
+    if built_at is None:
+        return None
+    return built_at if built_at.tzinfo is not None else built_at.replace(tzinfo=timezone.utc)
+
+
+def _sector_status_out(status: sector_store.PullsStatus) -> SectorDataStatus:
+    """The Data dialog's view: metadata only, never a pull or a state blob."""
+    built_at = _newest_sector_snapshot_built_at()
+    last = sector_job.last_run()
+    return SectorDataStatus(
+        archive=None if status.archive is None else SectorArchiveOut(**asdict(status.archive)),
+        pulls=[SectorPullOut(**asdict(pull)) for pull in status.pulls],
+        gate=MacroGate(**asdict(status.gate)),
+        last_update=None if last is None else MacroBuild(**asdict(last)),
+        update_running=sector_job.running(),
+        serving="uploads" if built_at is not None else "snapshot_file",
+        snapshot_built_at=built_at)
+
+
+@contextmanager
+def _sector_errors():
+    """Errors of the weekly-pull routes as the Markets routes answer theirs, so the frontend handles both the same way."""
+    try:
+        yield
+    except macro_store.InvalidSignature as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    except macro_store.UploadTooLarge:  # a chunked request carries no Content-Length to check beforehand
+        raise HTTPException(status_code=413, detail=_too_large_message())
+    except (SectorInputError, sector_store.HistoryGap) as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    except sector_store.DuplicatePull as exc:
+        raise HTTPException(status_code=409, detail=str(exc))
+    except sector_store.NothingToDelete:
+        raise HTTPException(status_code=409, detail="There is no weekly pull to delete.")
+    except macro_store.UploadLocked as exc:
+        raise HTTPException(status_code=429, detail={"message": str(exc), "unlocks_at": exc.unlocks_at.isoformat()})
+    except HeavyBusy:
+        raise HTTPException(status_code=503, detail={"message": "The server is busy updating data. Try again in a few minutes."})
+
+
+def _too_large_message() -> str:
+    return f"The file is larger than {macro_store.MAX_UPLOAD_BYTES // (1024 * 1024)} MB."
+
+
+@router.get("/sectors/data", response_model=SectorDataStatus)
+def get_sector_data_status() -> SectorDataStatus:
+    _require_database()
+    return _sector_status_out(sector_store.pulls_status(_now()))
+
+
+@router.post("/sectors/pulls", response_model=SectorDataStatus, status_code=201)
+async def upload_sector_pull(request: Request, uploaded_by: str, filename: str) -> SectorDataStatus:
+    _require_database()
+    declared = request.headers.get("content-length")
+    if declared is not None and declared.isdigit() and int(declared) > macro_store.MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail=_too_large_message())
+    content = await request.body()
+    with _sector_errors():
+        status = await run_in_threadpool(sector_store.store_pull, filename, content, uploaded_by, _now())
+    sector_job.request_update()
+    return _sector_status_out(status)
+
+
+@router.post("/sectors/pulls/delete-newest", response_model=SectorDataStatus)
+def delete_newest_sector_pull(deleted_by: str) -> SectorDataStatus:
+    _require_database()
+    with _sector_errors():
+        status = sector_store.delete_newest(deleted_by, _now())
+    sector_job.request_update()
+    return _sector_status_out(status)
+
+
+@router.get("/sectors/template")
+def get_sector_template() -> Response:
+    """His Bloomberg refresh workbook, as it is (formulas only). Works without a database."""
+    try:
+        body = SECTOR_TEMPLATE_PATH.read_bytes()
+    except FileNotFoundError:
+        raise HTTPException(status_code=503, detail="Sector template not found")
+    return _attachment(body, XLSX_MEDIA_TYPE, SECTOR_TEMPLATE_NAME)
 
 
 # --------------------------------------------------------------------------- data dialog routes

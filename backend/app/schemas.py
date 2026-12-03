@@ -902,3 +902,31 @@ class MacroDataStatus(BaseModel):
     last_build: MacroBuild | None
     prices: MacroPrices
     price_job: MacroPriceJob
+
+
+class SectorPullOut(BaseModel):
+    id: int
+    pulled: date  # Settings!B3 of the workbook
+    starts: date | None  # Settings!B4: where its look-back starts
+    filename: str
+    size_bytes: int
+    uploaded_by: str
+    uploaded_at: datetime
+    deleted_by: str | None
+    deleted_at: datetime | None
+
+
+class SectorArchiveOut(BaseModel):
+    loaded_by: str
+    loaded_at: datetime
+    size_bytes: int
+
+
+class SectorDataStatus(BaseModel):
+    archive: SectorArchiveOut | None  # the one-time archive, loaded by the developer CLI
+    pulls: list[SectorPullOut]  # newest pull date first, deleted ones included
+    gate: MacroGate  # the upload rule's state (shared with Markets: 1 h correction window, then a 24 h lock)
+    last_update: MacroBuild | None  # the newest sector_update job run
+    update_running: bool  # a Sectors & Themes update is in progress
+    serving: str  # "uploads" when a stored sector snapshot exists, else "snapshot_file"
+    snapshot_built_at: datetime | None  # the newest stored sector snapshot's built_at
