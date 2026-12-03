@@ -1487,6 +1487,23 @@ Weight-based portfolios keep the dilute-to-make-room form.
   - **The values-copy procedure is now documented** in his `Market_Scorecards_Quick_Start.pdf`, so it is no longer inferred:
     File > Save As with the dated name into `saved pulls`, then in the copy, on each tab, corner square, Ctrl+C,
     Home > Paste > Paste Values, Save. The Data dialog uses this wording.
+- **Help guide (contract 0223, accepted 2026-12-02).** A planner-adapted version of his `Country_Scorecard_Guide_Text.pdf` is in the
+  standard guide panel.
+- **Freshness warnings on the page (Gunnar, 2026-12-02; contract 0224, accepted 2026-12-02).** These port his `run_all.py` checks: an input older than
+  14 days, and Price Breadth coverage under 95% (his `n_used/n_total`). A warnings box under the header shows them. **The date
+  used differs per file, and that is deliberate.**
+  - **FactSet** is aged by `data_through`, which is the pull date in practice.
+  - **Bloomberg macro and PMIs** are aged by `uploaded_at`. Their `data_through` lags by design: the real 2026-12-01 pulls read
+    2026-10-31 and 2026-10-01, so data-date ageing would warn on a fresh pull. The planner first recommended data dates with a
+    45-day PMI limit, and the real files disproved it. Genuinely old readings are already flagged per cell in the econ grid
+    (`STALE_MONTHS`).
+  - **Prices** are aged by `newest_fetched_at`.
+  - **Coverage** is a new top-level `coverage` list in the built snapshot, because before this it lived only in tooltip text.
+  - The rules live in the frontend, in `lib/macroWarnings.ts`, over the existing `GET /macro/data`. There is no new route.
+  - **Known risk:** his own data sits just above the 95% floor (Canada 95.1%, U.K. 95.4%), so the coverage line may appear
+    intermittently. If Gunnar finds it noisy, revisit the floor.
+- **Sectors & Themes is next after 0224 (Gunnar, 2026-12-02).** It still needs the multi-file upload and dating redesign noted above before
+  any contract.
 
 **Historical Optimize: Min/Max weight are whole-portfolio shares (Gunnar, 2026-12-01; contract 0214).** The backend
 applies `min_weight`/`max_weight` to the invested sleeve, but the trade table shows whole-portfolio weights, cash included.

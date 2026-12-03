@@ -269,6 +269,9 @@ def build_snapshot(inputs: MacroInputs, prices: pd.DataFrame, today: dt.date) ->
     """Both groups' equity cards, quadrant points, econ cards and chart series, for the Macro page."""
     econ = build_econ(inputs, today)
     metrics = build_metrics(inputs, prices, econ)
+    coverage = [{"key": key, "label": MARKETS[key][0], "n_used": detail[key]["Price Breadth"]["n_used"],
+                 "n_total": detail[key]["Price Breadth"]["n_total"]}
+                for _, detail, _ in metrics.values() for key in detail]
     asof_ts = max(load_estimates(inputs, k, "CY1").index[-1] for k in MARKETS)
     asof = asof_ts.strftime("%d %b %Y")
     econ_asof = today.strftime("%d %b %Y")
@@ -281,4 +284,4 @@ def build_snapshot(inputs: MacroInputs, prices: pd.DataFrame, today: dt.date) ->
                        "quadrant": quadrant_points(quad),
                        "econ": econ_card(econ, group, econ_asof),
                        "charts": chart_payload(inputs, prices, group)})
-    return {"groups": groups}
+    return {"groups": groups, "coverage": coverage}

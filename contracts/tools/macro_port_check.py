@@ -155,6 +155,7 @@ def check_full() -> int:
     peak_mb = peak / 1e6 if sys.platform == "darwin" else peak / 1e3  # bytes on macOS, KB on Linux
     print(f"build_snapshot: {elapsed:.1f} s, process peak RSS {peak_mb:.0f} MB (includes loading the inputs)")
     diffs: list = []
+    built.pop("coverage", None)  # contract 0224: our own freshness data, not in the coworker's page
     diff(snapshot, as_json(built), "snapshot", diffs)
     return report(diffs, "full")
 
@@ -196,6 +197,7 @@ def check_full_db() -> int:
     snapshot.pop("generated_at")
     built = build_snapshot(parse_inputs(files), loaded, TODAY)
     diffs: list = []
+    built.pop("coverage", None)  # contract 0224: our own freshness data, not in the coworker's page
     diff(snapshot, as_json(built), "snapshot", diffs)
     return report(diffs, "full-db")
 

@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useState } from 'react'
 import type { JSX } from 'react'
-import { ApiError, getMacroScorecard } from '../api/client'
-import type { MacroScorecardResponse } from '../api/client'
+import { ApiError, getMacroData, getMacroScorecard } from '../api/client'
+import type { MacroDataStatus, MacroScorecardResponse } from '../api/client'
 import { MacroDataDialog } from '../components/MacroDataDialog'
+import { MacroWarnings } from '../components/MacroWarnings'
 import { MacroFundamentals } from '../components/MacroFundamentals'
 import { HelpButton } from '../components/GuidePanel'
 import { MacroGuide } from '../components/MacroGuide'
@@ -11,6 +12,7 @@ import { MacroScorecard } from '../components/MacroScorecard'
 import { Tooltip } from '../components/Tooltip'
 import { macroActivityStore } from '../lib/macroActivity'
 import { cachedLoader } from '../lib/macroStore'
+import { macroWarnings } from '../lib/macroWarnings'
 import '../styles/macro.css'
 
 type State =
@@ -29,6 +31,7 @@ const loadMacroScorecard = cachedLoader(getMacroScorecard)
  * fundamentals charts, or the economic scorecard. Data is a static snapshot (GET /macro/scorecard). */
 export function MacroPage(): JSX.Element {
   const [state, setState] = useState<State>({ status: 'loading' })
+  const [dataStatus, setDataStatus] = useState<MacroDataStatus | null>(null)
   const [groupKey, setGroupKey] = useState<string | null>(null)
   const [tab, setTab] = useState<Tab>('equity')
   const [dataOpen, setDataOpen] = useState(false)
@@ -45,13 +48,25 @@ export function MacroPage(): JSX.Element {
       })
   }, [])
 
+  // GET /macro/data, for the freshness warnings. A failure (e.g. no database) keeps what is shown, and the first one shows nothing.
+  const loadDataStatus = useCallback(() => {
+    getMacroData()
+      .then(setDataStatus)
+      .catch(() => {})
+  }, [])
+
+  useEffect(() => {
+    loadDataStatus()
+  }, [loadDataStatus])
+
   // A new snapshot was built while the Data dialog was open. Bypasses the load-once cache; the server
   // answers 304 when nothing changed. A failure keeps the data already on screen.
   const reloadScorecard = useCallback(() => {
     getMacroScorecard()
       .then((data) => setState({ status: 'ready', data }))
       .catch(() => {})
-  }, [])
+    loadDataStatus()
+  }, [loadDataStatus])
 
   // A price download and rebuild this page was watching has finished: pick up the new snapshot.
   useEffect(() => macroActivityStore.onEnded(reloadScorecard), [reloadScorecard])
@@ -67,6 +82,8 @@ export function MacroPage(): JSX.Element {
   }, [])
 
   const groups = state.status === 'ready' ? state.data.groups : []
+  const warnings =
+    dataStatus === null ? [] : macroWarnings(dataStatus, state.status === 'ready' ? state.data.coverage : undefined, new Date())
   const group = groups.find((g) => g.key === groupKey) ?? groups[0]
 
   return (
@@ -100,6 +117,8 @@ export function MacroPage(): JSX.Element {
             </Tooltip>
           </div>
         </div>
+
+        <MacroWarnings warnings={warnings} />
 
         {state.status === 'loading' && <p className="text-sm text-[var(--color-muted)]">Loading…</p>}
         {state.status === 'error' && <p className="text-sm text-brand-negative">{state.message}</p>}

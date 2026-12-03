@@ -895,9 +895,18 @@ export interface MacroGroup {
   charts: { regions: ChartRegion[]; metrics: ChartMetric[] }
 }
 
+export interface MacroCoverage {
+  key: string
+  label: string
+  n_used: number
+  n_total: number
+}
+
 export interface MacroScorecardResponse {
   generated_at: string
   groups: MacroGroup[]
+  // Absent from the bundled snapshot file and from snapshots built before contract 0224.
+  coverage?: MacroCoverage[]
 }
 
 export async function getMacroScorecard(): Promise<MacroScorecardResponse> {

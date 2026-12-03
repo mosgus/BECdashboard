@@ -180,3 +180,22 @@ def test_quadrant_points_filter_and_round():
     assert quadrant_points(points_in) == [
         {"name": "Japan", "flag": "jp", "macro": 0.1235, "market": 0.5,
          "prev": {"1M": {"macro": 0.2, "market": None}}, "pcts": {"Price Momentum": 0.6667}}]
+
+
+def test_coverage_lists_every_market(snapshot):
+    coverage = snapshot["coverage"]
+    assert [c["key"] for c in coverage] == ["US", "CA", "UK", "EZ", "DE", "FR", "JP", "CN", "BR", "KR", "TW"]
+    tips = " ".join(row["cells"][3]["tip"] for group in snapshot["groups"] for row in group["equity"]["rows"])
+    for c in coverage:
+        assert sorted(c) == ["key", "label", "n_total", "n_used"]
+        assert c["label"] == MARKETS[c["key"]][0]
+        assert isinstance(c["n_used"], int) and isinstance(c["n_total"], int)
+        assert 0 < c["n_used"] <= c["n_total"]
+        assert f"{c['n_used']}/{c['n_total']} constituents" in tips
+
+
+def test_coverage_without_prices(inputs):
+    result = build_snapshot(inputs, EMPTY_PRICES, TODAY)
+
+    assert len(result["coverage"]) == 11
+    assert all(c["n_used"] == 0 and c["n_total"] > 0 for c in result["coverage"])
