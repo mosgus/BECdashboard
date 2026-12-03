@@ -25,7 +25,7 @@ from app.macro_inputs import SLOTS, parse_slot
 from app.models import MacroUpload
 
 UPLOAD_WINDOW = timedelta(hours=1)
-UPLOAD_LOCK = timedelta(hours=24)
+UPLOAD_LOCK = timedelta(hours=12)
 VERSIONS_KEPT = 5
 MAX_UPLOAD_BYTES = 20 * 1024 * 1024  # the largest real file, the FactSet pull, is a few MB
 MAX_SIGNATURE_LENGTH = 60

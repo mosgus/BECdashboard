@@ -77,11 +77,11 @@ def test_gate_inside_the_window_is_open_and_does_not_open_another():
 
 
 def test_gate_is_locked_at_exactly_one_hour():
-    assert gate(T, T + H) == Gate(False, False, None, T + 24 * H)
+    assert gate(T, T + H) == Gate(False, False, None, T + 12 * H)
 
 
 def test_gate_is_unlocked_at_exactly_twenty_four_hours():
-    assert gate(T, T + 24 * H) == Gate(True, True, None, None)
+    assert gate(T, T + 12 * H) == Gate(True, True, None, None)
 
 
 def _hourly(n: int) -> list[tuple[int, datetime, bool, bool]]:
@@ -204,11 +204,11 @@ def test_second_upload_inside_the_window_does_not_move_it_and_the_lock_follows(d
 
     with pytest.raises(UploadLocked) as info:
         store_upload(SLOT, "c.xlsx", _variant(template, 3), "Cy", T + H)
-    assert info.value.slot_id == SLOT and info.value.unlocks_at == T + 24 * H
+    assert info.value.slot_id == SLOT and info.value.unlocks_at == T + 12 * H
     assert _row_count() == 2
 
-    status = store_upload(SLOT, "d.xlsx", _variant(template, 4), "Di", T + 24 * H)
-    assert status.gate == Gate(True, False, T + 25 * H, None)
+    status = store_upload(SLOT, "d.xlsx", _variant(template, 4), "Di", T + 12 * H)
+    assert status.gate == Gate(True, False, T + 13 * H, None)
     assert _opens_window() == [True, False, True]
 
 
@@ -221,7 +221,7 @@ def test_revert_works_while_locked_and_walks_back_one_version_at_a_time(db_mode,
     assert (newest.reverted_by, newest.reverted_at, newest.live) == ("Rey", T + 2 * H, False)
     assert (middle.live, middle.reverted_at) == (True, None)
     assert status.can_revert is True
-    assert status.gate == Gate(False, False, None, T + 24 * H)  # revert never touches the window
+    assert status.gate == Gate(False, False, None, T + 12 * H)  # revert never touches the window
 
     status = revert(SLOT, "Rey", T + 3 * H)
     assert [v.live for v in status.versions] == [False, False, True]
@@ -314,10 +314,10 @@ def test_six_uploads_in_one_window_do_not_unlock_the_slot(db_mode, template):
 
     status = next(s for s in slot_statuses(T + 2 * H) if s.slot_id == SLOT)
 
-    assert status.gate == Gate(False, False, None, T + 24 * H)
+    assert status.gate == Gate(False, False, None, T + 12 * H)
     with pytest.raises(UploadLocked) as info:
         store_upload(SLOT, "late.xlsx", _variant(template, 99), "Mallory", T + 2 * H)
-    assert info.value.unlocks_at == T + 24 * H
+    assert info.value.unlocks_at == T + 12 * H
 
 
 def test_parse_runs_outside_the_lock(db_mode, template, monkeypatch):
@@ -366,7 +366,7 @@ def test_a_slot_locked_during_the_parse_is_refused_at_the_insert(db_mode, templa
 
     with pytest.raises(UploadLocked) as info:
         store_upload(SLOT, "mine.xlsx", template, "Ada", T)
-    assert info.value.unlocks_at == T - 2 * H + 24 * H
+    assert info.value.unlocks_at == T - 2 * H + 12 * H
     assert _row_count() == 1  # only the other upload's row
 
 
