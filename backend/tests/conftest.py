@@ -115,6 +115,18 @@ def no_ff3_refresh(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_sector_job(monkeypatch):
+    """No test may start the real Sectors & Themes update (a chain of child processes that would parse the archive). GET
+    /macro/sectors heals a stale page by calling app.sector_job.request_update, which spawns the runner thread. Tests that
+    exercise the job override _spawn themselves."""
+    spawned: list = []
+    monkeypatch.setattr("app.sector_job._spawn", lambda target: spawned.append(target))
+    monkeypatch.setattr("app.sector_job._running", False)
+    monkeypatch.setattr("app.sector_job._pending", False)
+    return spawned
+
+
+@pytest.fixture(autouse=True)
 def no_macro_price_job(monkeypatch):
     """No test may start the real price-download job (a subprocess that would reach Yahoo). Tests that
     exercise the job override _spawn themselves."""

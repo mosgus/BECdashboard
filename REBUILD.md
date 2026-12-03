@@ -1580,6 +1580,15 @@ Weight-based portfolios keep the dilute-to-make-room form.
     - **Database growth (Gunnar asked):** parsed copies are pruned 8 weeks after folding, and the original `.xlsx` is kept (about 36 MB/year).
     - **Not adopted:** deleting old *data* would change his historical results (breadth lines since 2022, 52-week ranks, 5-year value z-scores).
     - **Next, 0235:** compact trend rows, which make up about 23 MB/year of the remaining growth.
+    - **0234 accepted 2026-12-03.** The real all-in-one `update()` peaks at 387 MB (re-fold) and 354 MB (fold), because of the DB stack plus blob copies.
+      The planner's judge had measured compute only. **Binding for 5b-2:** no process holds both the DB stack and the model. Chain short
+      processes: export (DB, 132 MB) → initial (190) → one fold per pull (218) → rebuild (222) → import (DB). A one-process re-fold of 52
+      measured 290 MB, so re-folds are also chained. The memory judge must be extended to run that chain against a throwaway DB.
+    - **0235 accepted 2026-12-03 (5b-2a)** (pipeline check PASS: steps 54–196 MB, served sha exact; suite 1310): `sector_pipeline_db` (export/import, no pandas), `sector_pipeline_compute` (initial/parse/fold/rebuild, no DB),
+      `sector_job` (the orchestrator; it holds the app-wide `heavy_jobs.heavy_slot` for the whole chain), and the `sector_snapshots` table.
+      `GET /macro/sectors` serves the newest stored snapshot (falling back to the hard_data file) and heals a stale key. Markets
+      `macro_build` and `macro_price_job` take the same slot. The planner judge `contracts/tools/sector_pipeline_check.py` runs the real
+      chain in a `.env`-free `/tmp` copy against a throwaway SQLite DB. Trend compaction is renumbered to a later contract.
     - **Rejected by Gunnar:** GitHub Actions, and a manual periodic consolidation.
   - **Memory budget (planner, 2026-12-02):** Render shows no memory metrics on this plan. The web process measured about 230 MB locally
     (`import app.main` plus requests), so the sector rebuild must peak at or below **240 MB**. Baseline: 506 MB (`contracts/tools/sector_mem_check.py`,

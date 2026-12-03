@@ -401,7 +401,7 @@ def client():
 def _idle_activity():
     return {"prices": {"state": "idle", "phase": None, "chunk": None, "chunks": None, "started_at": None,
                        "finished_at": None, "error": None, "requested_by": None, "next_manual_at": None},
-            "rebuild_running": False}
+            "rebuild_running": False, "sector_running": False}
 
 
 def test_activity_without_a_database_is_idle_not_an_error(client):

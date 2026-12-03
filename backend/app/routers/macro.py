@@ -20,7 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.exc import DBAPIError, OperationalError, ProgrammingError
 from starlette.concurrency import run_in_threadpool
 
-from app import macro_price_job, macro_store
+from app import macro_price_job, macro_store, sector_job
 from app.db import is_enabled, session
 from app.macro_build import (
     current_inputs_key,
@@ -52,6 +52,7 @@ ZIP_NAME = "macro_sample_data.zip"
 _SLOT_BY_ID = {slot.id: slot for slot in SLOTS}
 logger = logging.getLogger(__name__)
 _missing_snapshot_table_warning_logged = False
+_missing_sector_table_warning_logged = False
 
 
 @lru_cache(maxsize=1)
@@ -73,13 +74,14 @@ def _etag(body: bytes) -> str:
     return f'"{hashlib.sha256(body).hexdigest()[:32]}"'
 
 
-def _is_missing_table(exc: DBAPIError) -> bool:
-    """Return whether a database error says the macro snapshot table is missing."""
+def _is_missing_table(exc: DBAPIError, table: str = "macro_snapshots") -> bool:
+    """Return whether a database error says a table is missing (by default the macro snapshot table; `table` is a name or a
+    prefix such as "sector_" for the sector tables)."""
     original = exc.orig
     if type(original).__name__ == "UndefinedTable":
         return True
     message = str(original)
-    return message.startswith("no such table") and "macro_snapshots" in message
+    return message.startswith("no such table") and table in message
 
 
 @lru_cache(maxsize=1)
@@ -121,6 +123,42 @@ def _current() -> tuple[bytes, str]:
     return stored if stored is not None else _snapshot()
 
 
+@lru_cache(maxsize=1)
+def _stored_sector(snapshot_id: int) -> tuple[bytes, str]:
+    """One stored Sectors & Themes page's body and ETag, read from the database only when the newest page's id changes."""
+    body = sector_job.snapshot_body(snapshot_id)
+    return body, _etag(body)
+
+
+def _sector_current() -> tuple[bytes, str]:
+    """The newest stored Sectors & Themes page, else the bundled hard_data file (FileNotFoundError when that is missing too).
+    Also asks for an update when the stored archive and pulls differ from the ones the newest page was built from (or none
+    exists), which heals an update lost to a restart. A few small queries, never a wait on an update."""
+    global _missing_sector_table_warning_logged
+
+    if not is_enabled():
+        return _sector_snapshot()
+    stored = None
+    try:
+        meta = sector_job.latest_snapshot_meta()
+        if meta is not None:
+            try:
+                stored = _stored_sector(meta[0])
+            except KeyError:  # pruned between the two reads; the next request sees the newer one
+                pass
+        key = sector_job.current_key()
+    except (ProgrammingError, OperationalError) as exc:
+        if not _is_missing_table(exc, "sector_"):
+            raise
+        if not _missing_sector_table_warning_logged:
+            logger.warning("the sector tables are missing; run alembic upgrade head to apply migrations")
+            _missing_sector_table_warning_logged = True
+        return _sector_snapshot()
+    if key is not None and (meta is None or key != meta[1]):
+        sector_job.request_update(key)
+    return stored if stored is not None else _sector_snapshot()
+
+
 def _etag_matches(if_none_match: str | None, etag: str) -> bool:
     """Weak comparison (RFC 9110 8.8.3.2). Render's edge may rewrite the tag to W/"..." when it
     compresses the response, so the browser can send it back in that form."""
@@ -146,7 +184,7 @@ def get_scorecard(if_none_match: str | None = Header(default=None)) -> Response:
 @router.get("/sectors")
 def get_sector_snapshot(if_none_match: str | None = Header(default=None)) -> Response:
     try:
-        body, etag = _sector_snapshot()
+        body, etag = _sector_current()
     except FileNotFoundError:
         raise HTTPException(status_code=503, detail="Sector snapshot not found")
     headers = {"ETag": etag, "Cache-Control": "no-cache"}
@@ -228,8 +266,8 @@ def get_activity() -> MacroActivity:
     if not is_enabled():
         return MacroActivity(prices=MacroPriceJob(
             state="idle", phase=None, chunk=None, chunks=None, started_at=None, finished_at=None, error=None,
-            requested_by=None, next_manual_at=None), rebuild_running=False)
-    return MacroActivity(**macro_price_job.activity())
+            requested_by=None, next_manual_at=None), rebuild_running=False, sector_running=False)
+    return MacroActivity(**macro_price_job.activity(), sector_running=sector_job.running())
 
 
 @router.post("/prices/download", response_model=MacroActivity, status_code=202)

@@ -1,6 +1,6 @@
 # Contract 0234 — Sectors & Themes: the consolidated state (phase 5b-1)
 
-**Status:** in-progress <!-- open | in-progress | reported | accepted | rejected | abandoned -->
+**Status:** accepted <!-- open | in-progress | reported | accepted | rejected | abandoned -->
 **Assigned to:** sonnet <!-- haiku | sonnet -->
 **Author:** planner (opus)
 

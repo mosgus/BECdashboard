@@ -33,6 +33,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from app import macro_build
 from app.db import session
+from app.heavy_jobs import heavy_slot
 from app.jobrun import record_run
 from app.macro_build import current_inputs_key, request_rebuild
 from app.models import AppState, JobRun
@@ -109,45 +110,46 @@ def _set_state(key: str, value_at: datetime) -> None:
 def _run_worker(detail: dict) -> None:
     """One download: the subprocess, its progress, its outcome. Raises on a non-zero exit or a timeout."""
     global _progress
-    process = subprocess.Popen([sys.executable, "-u", "-m", "app.macro_price_download"], cwd=_BACKEND_DIR,
-                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-    timed_out = threading.Event()
+    with heavy_slot("macro_prices"):  # one heavy child process app-wide (app/heavy_jobs.py)
+        process = subprocess.Popen([sys.executable, "-u", "-m", "app.macro_price_download"], cwd=_BACKEND_DIR,
+                                   stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        timed_out = threading.Event()
 
-    def kill() -> None:
-        timed_out.set()
-        process.kill()
+        def kill() -> None:
+            timed_out.set()
+            process.kill()
 
-    # The deadline is checked per line below, which a process that goes silent never reaches: the timer
-    # covers that, and killing the process ends the read.
-    deadline = time.monotonic() + WORKER_TIMEOUT_S
-    timer = threading.Timer(WORKER_TIMEOUT_S, kill)
-    timer.daemon = True
-    timer.start()
-    kept: deque[str] = deque(maxlen=_KEPT_LINES)
-    retrying = False
-    try:
-        for raw in process.stdout:
-            line = raw.rstrip("\r\n")
-            kept.append(line)
-            if not retrying and ("retry " in line or "secondary board" in line):
-                retrying = True
-                with _STATE_LOCK:
-                    _, chunk, chunks = _progress or ("downloading", None, None)
-                    _progress = ("retrying", chunk, chunks)
-            elif not retrying:
-                match = _CHUNK_LINE.match(line)
-                if match:
+        # The deadline is checked per line below, which a process that goes silent never reaches: the timer
+        # covers that, and killing the process ends the read.
+        deadline = time.monotonic() + WORKER_TIMEOUT_S
+        timer = threading.Timer(WORKER_TIMEOUT_S, kill)
+        timer.daemon = True
+        timer.start()
+        kept: deque[str] = deque(maxlen=_KEPT_LINES)
+        retrying = False
+        try:
+            for raw in process.stdout:
+                line = raw.rstrip("\r\n")
+                kept.append(line)
+                if not retrying and ("retry " in line or "secondary board" in line):
+                    retrying = True
                     with _STATE_LOCK:
-                        _progress = ("downloading", int(match.group(1)), int(match.group(2)))
-            if time.monotonic() > deadline:
-                kill()
-                break
-        returncode = process.wait()
-    except BaseException:
-        process.kill()
-        raise
-    finally:
-        timer.cancel()
+                        _, chunk, chunks = _progress or ("downloading", None, None)
+                        _progress = ("retrying", chunk, chunks)
+                elif not retrying:
+                    match = _CHUNK_LINE.match(line)
+                    if match:
+                        with _STATE_LOCK:
+                            _progress = ("downloading", int(match.group(1)), int(match.group(2)))
+                if time.monotonic() > deadline:
+                    kill()
+                    break
+            returncode = process.wait()
+        except BaseException:
+            process.kill()
+            raise
+        finally:
+            timer.cancel()
     if timed_out.is_set():
         raise RuntimeError(f"the download did not finish within {WORKER_TIMEOUT_S} s")
     lines = [line for line in kept if line.strip()]

@@ -38,6 +38,7 @@ from app.macro_store import (
 )
 from app.models import SectorArchive, SectorPull
 from app.sector_inputs import ARCHIVE_DATE, ParsedArchive, ParsedPull, parse_pull
+from app.sector_pipeline_db import prune_parsed_rows
 
 PARSE_VERSION = 1  # bump when ParsedPull / ParsedArchive change shape; older pull rows are then re-parsed from `content` on read
 
@@ -221,3 +222,13 @@ def iter_live_pulls() -> Iterator[ParsedPull]:
             else:
                 blob, content = None, db.scalar(select(SectorPull.content).where(SectorPull.id == pull_id))
         yield pickle.loads(bytes(blob)) if content is None else parse_pull(bytes(content))
+
+
+def prune_parsed(now: datetime, keep_weeks: int = 8, folded_ids: set[int] | None = None) -> int:
+    """Drop the parsed copy of old pulls to keep the database small; returns how many rows were pruned. The rule lives in
+    sector_pipeline_db.prune_parsed_rows (which the update chain's import step also calls): a pull is pruned when it is live,
+    more than `keep_weeks` weeks older than the newest live pull, still holds a parsed copy, and (when `folded_ids` is given)
+    the consolidated state has folded it in. Only `parsed` goes; the uploaded workbook, `content`, is always kept.
+    `now` is accepted for symmetry with the other writers and is not used: the cut-off is relative to the newest pull."""
+    with _LOCK, session() as db:
+        return prune_parsed_rows(db, keep_weeks, folded_ids)

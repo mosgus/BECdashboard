@@ -28,6 +28,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import delete, select
 
 from app.db import is_enabled, session
+from app.heavy_jobs import heavy_slot
 from app.jobrun import record_run
 from app.macro_inputs import SLOTS, parse_inputs
 from app.macro_prices import load_prices, prices_version
@@ -168,8 +169,9 @@ def _run_worker() -> None:
     started_at = datetime.now(timezone.utc)
     with record_run(JOB_NAME, started_at) as detail:
         try:
-            done = subprocess.run([sys.executable, "-m", "app.macro_build"], cwd=_BACKEND_DIR,
-                                  capture_output=True, text=True, timeout=WORKER_TIMEOUT_S)
+            with heavy_slot("macro_rebuild"):
+                done = subprocess.run([sys.executable, "-m", "app.macro_build"], cwd=_BACKEND_DIR,
+                                      capture_output=True, text=True, timeout=WORKER_TIMEOUT_S)
         except subprocess.TimeoutExpired:
             raise RuntimeError(f"the build did not finish within {WORKER_TIMEOUT_S} s") from None
         detail["result"] = done.stdout.strip()

@@ -264,3 +264,34 @@ class SectorPull(Base):
     opens_window: Mapped[bool] = mapped_column(Boolean, nullable=False)
     deleted_by: Mapped[str | None] = mapped_column(String)
     deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class SectorStateRow(Base):
+    """The consolidated Sectors & Themes state (contract 0234): a pickle of sector_state.SectorState, the archive with every
+    weekly pull folded in, which the rebuild reads instead of every pull. `pull_ids` (JSON, oldest pull date first) says
+    which pulls are folded in, so a reader can tell whether the state is a prefix of the live pulls without unpickling it.
+    app/sector_state.py keeps the newest two rows."""
+
+    __tablename__ = "sector_states"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    blob: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)
+    state_version: Mapped[int] = mapped_column(Integer, nullable=False)
+    pull_ids: Mapped[str] = mapped_column(String, nullable=False)
+    archive_id: Mapped[int | None] = mapped_column(Integer)  # the sector_archive row this state was folded onto (contract 0235)
+    pulled_through: Mapped[date_ | None] = mapped_column(Date)
+    size_bytes: Mapped[int] = mapped_column(Integer, nullable=False)
+    built_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+
+
+class SectorSnapshot(Base):
+    """A built Sectors & Themes page payload (contract 0235). `body` is the exact JSON bytes the API serves, and `inputs_key`
+    names the archive, state version and live pulls it was built from ("<archive id>:<state version>:<pull ids>"), so a
+    differing current key means the page is stale. app/sector_pipeline_db.py keeps the newest few."""
+
+    __tablename__ = "sector_snapshots"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    built_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    inputs_key: Mapped[str] = mapped_column(String, nullable=False)
+    body: Mapped[bytes] = mapped_column(LargeBinary, nullable=False)

@@ -891,6 +891,7 @@ class MacroPriceJob(BaseModel):
 class MacroActivity(BaseModel):
     prices: MacroPriceJob
     rebuild_running: bool  # a Macro scorecard rebuild is in progress
+    sector_running: bool = False  # a Sectors & Themes update is in progress (contract 0235)
 
 
 class MacroDataStatus(BaseModel):
