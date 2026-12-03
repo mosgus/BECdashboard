@@ -15,7 +15,8 @@ export function macroActivityLabel(activity: MacroActivity | null): string | nul
     }
     return 'Downloading Macro prices'
   }
-  return activity.rebuild_running ? 'Rebuilding Macro scorecard' : null
+  if (activity.rebuild_running) return 'Rebuilding Macro scorecard'
+  return activity.sector_running ? 'Updating Sectors & Themes' : null
 }
 
 /** The Data dialog's status line for the price job. */

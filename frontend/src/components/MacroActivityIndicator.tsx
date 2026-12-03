@@ -10,7 +10,7 @@ import {
 import { Tooltip } from './Tooltip'
 
 const TOOLTIP =
-  'Macro scorecard data is updating in the background: constituent prices download from Yahoo (about 8 minutes), then the scorecard rebuilds (about 2 minutes). You can keep using the app. The Macro page reloads itself when this finishes.'
+  'Macro data is updating in the background (Markets prices and scorecard, or the Sectors & Themes page). You can keep using the app. The Macro page reloads itself when this finishes.'
 
 export function MacroActivityIndicator(): JSX.Element | null {
   const active = useSyncExternalStore(macroActivityStore.subscribe, macroActivityStore.isActive)

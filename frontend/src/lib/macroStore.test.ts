@@ -35,4 +35,24 @@ describe('cachedLoader', () => {
     expect(result).toBe(42)
     expect(load).toHaveBeenCalledTimes(2)
   })
+
+  it('refresh replaces the cache', async () => {
+    const load = vi.fn().mockResolvedValueOnce(1).mockResolvedValueOnce(2)
+    const loader = cachedLoader(load)
+
+    await expect(loader()).resolves.toBe(1)
+    await expect(loader.refresh()).resolves.toBe(2)
+    await expect(loader()).resolves.toBe(2)
+    expect(load).toHaveBeenCalledTimes(2)
+  })
+
+  it('a failed refresh keeps the cache', async () => {
+    const load = vi.fn().mockResolvedValueOnce(1).mockRejectedValueOnce(new Error('x'))
+    const loader = cachedLoader(load)
+
+    await expect(loader()).resolves.toBe(1)
+    await expect(loader.refresh()).rejects.toThrow('x')
+    await expect(loader()).resolves.toBe(1)
+    expect(load).toHaveBeenCalledTimes(2)
+  })
 })

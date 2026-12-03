@@ -1091,6 +1091,8 @@ export interface MacroPriceJob {
 export interface MacroActivity {
   prices: MacroPriceJob
   rebuild_running: boolean
+  /** A Sectors & Themes update is in progress. Optional: older responses and test literals omit it. */
+  sector_running?: boolean
 }
 
 export interface MacroDataStatus {
@@ -1101,6 +1103,38 @@ export interface MacroDataStatus {
   last_build: MacroBuild | null
   prices: { tickers: number; newest_fetched_at: string | null }
   price_job: MacroPriceJob
+}
+
+export interface SectorPullOut {
+  id: number
+  /** Settings!B3 of the workbook, as YYYY-MM-DD. */
+  pulled: string
+  /** Settings!B4: where its look-back starts. */
+  starts: string | null
+  filename: string
+  size_bytes: number
+  uploaded_by: string
+  uploaded_at: string
+  deleted_by: string | null
+  deleted_at: string | null
+}
+
+export interface SectorArchiveOut {
+  loaded_by: string
+  loaded_at: string
+  size_bytes: number
+}
+
+export interface SectorDataStatus {
+  /** The one-time archive; null until a developer has loaded it. */
+  archive: SectorArchiveOut | null
+  /** Newest pull date first, deleted ones included. */
+  pulls: SectorPullOut[]
+  gate: MacroGate
+  last_update: MacroBuild | null
+  update_running: boolean
+  serving: 'uploads' | 'snapshot_file'
+  snapshot_built_at: string | null
 }
 
 export class MacroUploadError extends ApiError {
@@ -1178,6 +1212,40 @@ export async function startMacroPriceDownload(requestedBy: string): Promise<Macr
     throw new MacroUploadError(response.status, message, response.status === 429 ? unlocksAtOf(text) : null)
   }
   return JSON.parse(text) as MacroActivity
+}
+
+export async function getSectorData(): Promise<SectorDataStatus> {
+  return request<SectorDataStatus>('/macro/sectors/data')
+}
+
+/** The pull is the raw file as the request body, as uploadMacroSlot sends one. Never retried (a POST). The server's
+ * message already says what to fix for formulas, gaps, duplicates and a busy server; a 429 carries `unlocksAt`. */
+export async function uploadSectorPull(file: File, uploadedBy: string): Promise<SectorDataStatus> {
+  const baseUrl = import.meta.env.VITE_API_URL
+  if (!baseUrl) {
+    throw new Error('VITE_API_URL environment variable is not set')
+  }
+  const query = new URLSearchParams({ uploaded_by: uploadedBy, filename: file.name })
+  const response = await fetch(`${baseUrl}/macro/sectors/pulls?${query}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/octet-stream' },
+    body: file,
+  })
+  const text = await response.text()
+  if (!response.ok) {
+    const message = extractDetail(text) ?? `The upload failed (status ${response.status}).`
+    throw new MacroUploadError(response.status, message, response.status === 429 ? unlocksAtOf(text) : null)
+  }
+  return JSON.parse(text) as SectorDataStatus
+}
+
+export async function deleteNewestSectorPull(deletedBy: string): Promise<SectorDataStatus> {
+  const query = new URLSearchParams({ deleted_by: deletedBy })
+  return request<SectorDataStatus>(`/macro/sectors/pulls/delete-newest?${query}`, { method: 'POST' })
+}
+
+export function sectorTemplateUrl(): string {
+  return `${import.meta.env.VITE_API_URL}/macro/sectors/template`
 }
 
 export function macroTemplateUrl(slotId: string): string {

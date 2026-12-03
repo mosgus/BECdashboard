@@ -24,6 +24,7 @@ import {
 import { macroActivityStore, priceJobText } from '../lib/macroActivity'
 import { INSTRUCTIONS_OVERVIEW, SLOT_INSTRUCTIONS } from '../lib/macroInstructions'
 import { DownloadIcon } from './DownloadIcon'
+import { SectorDataSection } from './SectorDataSection'
 import { Tooltip } from './Tooltip'
 
 interface MacroDataDialogProps {
@@ -31,7 +32,11 @@ interface MacroDataDialogProps {
   onClose: () => void
   /** snapshot_built_at changed while the dialog was open. */
   onSnapshotChanged: () => void
+  /** Which section the dialog opens on; held as state while it is open. */
+  initialSection?: Section
 }
+
+type Section = 'markets' | 'sectors'
 
 const NAME_KEY = 'blue-eagle.macro-signoff-name'
 const POLL_MS = 15_000
@@ -44,6 +49,12 @@ const LINK_BUTTON =
   'inline-flex items-center gap-2 text-sm font-medium px-4 py-2 rounded-[var(--radius-btn)] bg-brand-surface border border-brand-border text-[var(--color-muted)] hover:bg-brand-border hover:text-foreground'
 const SMALL_BUTTON =
   'text-xs font-medium px-3 py-1.5 rounded-[var(--radius-btn)] bg-brand-surface border border-brand-border text-[var(--color-muted)] hover:bg-brand-border hover:text-foreground disabled:opacity-50 disabled:cursor-not-allowed'
+
+// The section switch: SMALL_BUTTON's shape, with the colours split so the pressed one has no competing background.
+const SECTION_BUTTON = 'text-xs font-medium px-3 py-1.5 rounded-[var(--radius-btn)] border'
+const SECTION_OFF =
+  'bg-brand-surface border-brand-border text-[var(--color-muted)] hover:bg-brand-border hover:text-foreground'
+const SECTION_ON = 'bg-brand-primary text-black border-brand-primary'
 
 const GROUPS: { heading: string; includes: (slot: MacroSlot) => boolean }[] = [
   { heading: 'Earnings estimates and ETF holdings · FactSet', includes: (slot) => slot.id === 'factset' },
@@ -104,13 +115,49 @@ function Spinner(): JSX.Element {
   )
 }
 
-export function MacroDataDialog({ open, onClose, onSnapshotChanged }: MacroDataDialogProps): JSX.Element | null {
+export function MacroDataDialog({
+  open,
+  onClose,
+  onSnapshotChanged,
+  initialSection = 'markets',
+}: MacroDataDialogProps): JSX.Element | null {
   if (!open) return null
-  return <DialogBody onClose={onClose} onSnapshotChanged={onSnapshotChanged} />
+  return <DialogBody onClose={onClose} onSnapshotChanged={onSnapshotChanged} initialSection={initialSection} />
+}
+
+interface NameFieldProps {
+  name: string
+  onChange: (value: string) => void
+}
+
+/** The sign-off name, shared by both sections: it is shown next to every upload and delete. */
+function NameField({ name, onChange }: NameFieldProps): JSX.Element {
+  return (
+    <div className="flex flex-col gap-1 mb-4">
+      <label htmlFor="macro-signoff-name" className="text-sm text-[var(--color-muted)]">
+        Your name
+      </label>
+      <Tooltip label="Your name is shown next to every upload and revert you make" block>
+        <input
+          id="macro-signoff-name"
+          type="text"
+          value={name}
+          maxLength={60}
+          onChange={(event) => onChange(event.target.value)}
+          className={`${FIELD} w-full sm:w-72`}
+        />
+      </Tooltip>
+    </div>
+  )
 }
 
 // Mounted only while open, so every open starts fresh: a new fetch, a new poll, no stale row messages.
-function DialogBody({ onClose, onSnapshotChanged }: Omit<MacroDataDialogProps, 'open'>): JSX.Element {
+function DialogBody({
+  onClose,
+  onSnapshotChanged,
+  initialSection = 'markets',
+}: Omit<MacroDataDialogProps, 'open'>): JSX.Element {
+  const [section, setSection] = useState<Section>(initialSection)
   const [data, setData] = useState<MacroDataStatus | null>(null)
   const [loadError, setLoadError] = useState<{ unavailable: boolean; message: string } | null>(null)
   const [name, setName] = useState(readSavedName)
@@ -309,123 +356,141 @@ function DialogBody({ onClose, onSnapshotChanged }: Omit<MacroDataDialogProps, '
           </Tooltip>
         </div>
 
-        <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
-          <p className="text-xs text-[var(--color-muted)] max-w-md">
-            Templates with the real layout and made-up numbers. Fill them from your FactSet, Bloomberg and S&P Global
-            exports.
-          </p>
-          <Tooltip label="Download templates for all 3 files: the real layout with made-up numbers">
-            <a href={macroTemplatesZipUrl()} download className={LINK_BUTTON}>
-              <DownloadIcon />
-              <span>Sample data</span>
-            </a>
+        <div className="flex gap-2 mb-4" role="group" aria-label="Data section">
+          <Tooltip label="Show the Markets data files: FactSet, Bloomberg, PMIs and prices">
+            <button
+              type="button"
+              aria-pressed={section === 'markets'}
+              onClick={() => setSection('markets')}
+              className={`${SECTION_BUTTON} ${section === 'markets' ? SECTION_ON : SECTION_OFF}`}
+            >
+              Markets
+            </button>
+          </Tooltip>
+          <Tooltip label="Show the weekly Sectors & Themes pull: upload, history and status">
+            <button
+              type="button"
+              aria-pressed={section === 'sectors'}
+              onClick={() => setSection('sectors')}
+              className={`${SECTION_BUTTON} ${section === 'sectors' ? SECTION_ON : SECTION_OFF}`}
+            >
+              Sectors & Themes
+            </button>
           </Tooltip>
         </div>
 
-        <div className="flex flex-col gap-1 mb-4">
-          <label htmlFor="macro-signoff-name" className="text-sm text-[var(--color-muted)]">
-            Your name
-          </label>
-          <Tooltip label="Your name is shown next to every upload and revert you make" block>
-            <input
-              id="macro-signoff-name"
-              type="text"
-              value={name}
-              maxLength={60}
-              onChange={(event) => handleName(event.target.value)}
-              className={`${FIELD} w-full sm:w-72`}
-            />
-          </Tooltip>
-        </div>
-
-        {data === null && loadError === null && <p className="text-sm text-[var(--color-muted)]">Loading…</p>}
-
-        {data === null && loadError !== null && (
-          <div className="flex flex-col items-start gap-3">
-            <p className="text-sm text-brand-negative">
-              {loadError.unavailable ? 'Uploads are unavailable: the server has no database.' : loadError.message}
-            </p>
-            {!loadError.unavailable && (
-              <Tooltip label="Try loading the upload status again">
-                <button type="button" onClick={() => void refresh()} className={SMALL_BUTTON}>
-                  Retry
-                </button>
-              </Tooltip>
-            )}
-          </div>
-        )}
-
-        {data !== null && (
+        {section === 'sectors' ? (
           <>
-            <div className="mb-4 text-sm">
-              <p className={data.last_build?.status === 'failure' ? 'text-brand-negative' : 'text-foreground'}>
-                {buildStatusText(data)}
+            <NameField name={name} onChange={handleName} />
+            <SectorDataSection name={name} />
+          </>
+        ) : (
+          <>
+            <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+              <p className="text-xs text-[var(--color-muted)] max-w-md">
+                Templates with the real layout and made-up numbers. Fill them from your FactSet, Bloomberg and S&P Global
+                exports.
               </p>
-              {pricesText !== null && <p className="text-xs text-[var(--color-muted)] mt-0.5">{pricesText}</p>}
+              <Tooltip label="Download templates for all 3 files: the real layout with made-up numbers">
+                <a href={macroTemplatesZipUrl()} download className={LINK_BUTTON}>
+                  <DownloadIcon />
+                  <span>Sample data</span>
+                </a>
+              </Tooltip>
             </div>
 
-            <p className="text-xs text-[var(--color-muted)] mb-3">{INSTRUCTIONS_OVERVIEW}</p>
-            {GROUPS.map((group) => {
-              const slots = data.slots.filter(group.includes)
-              if (slots.length === 0) return null
-              return (
-                <section key={group.heading} className="mb-4">
+            <NameField name={name} onChange={handleName} />
+
+            {data === null && loadError === null && <p className="text-sm text-[var(--color-muted)]">Loading…</p>}
+
+            {data === null && loadError !== null && (
+              <div className="flex flex-col items-start gap-3">
+                <p className="text-sm text-brand-negative">
+                  {loadError.unavailable ? 'Uploads are unavailable: the server has no database.' : loadError.message}
+                </p>
+                {!loadError.unavailable && (
+                  <Tooltip label="Try loading the upload status again">
+                    <button type="button" onClick={() => void refresh()} className={SMALL_BUTTON}>
+                      Retry
+                    </button>
+                  </Tooltip>
+                )}
+              </div>
+            )}
+
+            {data !== null && (
+              <>
+                <div className="mb-4 text-sm">
+                  <p className={data.last_build?.status === 'failure' ? 'text-brand-negative' : 'text-foreground'}>
+                    {buildStatusText(data)}
+                  </p>
+                  {pricesText !== null && <p className="text-xs text-[var(--color-muted)] mt-0.5">{pricesText}</p>}
+                </div>
+
+                <p className="text-xs text-[var(--color-muted)] mb-3">{INSTRUCTIONS_OVERVIEW}</p>
+                {GROUPS.map((group) => {
+                  const slots = data.slots.filter(group.includes)
+                  if (slots.length === 0) return null
+                  return (
+                    <section key={group.heading} className="mb-4">
+                      <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--color-muted)] mb-1">
+                        {group.heading}
+                      </h3>
+                      <div className="flex flex-col divide-y divide-brand-border border-b border-brand-border">
+                        {slots.map((slot) => (
+                          <SlotRow
+                            key={slot.id}
+                            slot={slot}
+                            state={rows[slot.id] ?? IDLE}
+                            onFiles={(files) => void handleUpload(slot, files)}
+                            onRevert={() => void handleRevert(slot)}
+                          />
+                        ))}
+                      </div>
+                    </section>
+                  )
+                })}
+
+                <section className="mb-4">
                   <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--color-muted)] mb-1">
-                    {group.heading}
+                    Constituent prices · Yahoo Finance
                   </h3>
-                  <div className="flex flex-col divide-y divide-brand-border border-b border-brand-border">
-                    {slots.map((slot) => (
-                      <SlotRow
-                        key={slot.id}
-                        slot={slot}
-                        state={rows[slot.id] ?? IDLE}
-                        onFiles={(files) => void handleUpload(slot, files)}
-                        onRevert={() => void handleRevert(slot)}
-                      />
-                    ))}
+                  <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-3 py-3 border-b border-brand-border">
+                    <div className="min-w-0">
+                      <p className="text-xs text-[var(--color-muted)]">
+                        {data.prices.tickers > 0 && data.prices.newest_fetched_at !== null
+                          ? `${data.prices.tickers.toLocaleString('en-US')} stocks · downloaded ${formatDateTime(data.prices.newest_fetched_at)}`
+                          : 'No prices downloaded yet. Price Breadth shows n/a until they are.'}
+                      </p>
+                      <p
+                        className={`text-xs ${data.price_job.state === 'failed' || data.price_job.state === 'interrupted' ? 'text-brand-negative' : 'text-[var(--color-muted)]'}`}
+                      >
+                        {priceJobText(data.price_job, new Date())}
+                      </p>
+                      {priceError !== null && (
+                        <p role="alert" className="text-xs text-brand-negative mt-1">
+                          {priceError}
+                        </p>
+                      )}
+                    </div>
+                    <Tooltip label="Download fresh closing prices for every ETF holding from Yahoo (about 8 minutes). Signed with your name above.">
+                      <button
+                        type="button"
+                        disabled={
+                          priceBusy ||
+                          data.price_job.state === 'running' ||
+                          (data.price_job.next_manual_at !== null && new Date(data.price_job.next_manual_at) > new Date())
+                        }
+                        onClick={() => void handleDownloadPrices()}
+                        className={SMALL_BUTTON}
+                      >
+                        Download prices
+                      </button>
+                    </Tooltip>
                   </div>
                 </section>
-              )
-            })}
-
-            <section className="mb-4">
-              <h3 className="text-xs font-semibold uppercase tracking-wide text-[var(--color-muted)] mb-1">
-                Constituent prices · Yahoo Finance
-              </h3>
-              <div className="flex flex-col md:flex-row md:items-start md:justify-between gap-3 py-3 border-b border-brand-border">
-                <div className="min-w-0">
-                  <p className="text-xs text-[var(--color-muted)]">
-                    {data.prices.tickers > 0 && data.prices.newest_fetched_at !== null
-                      ? `${data.prices.tickers.toLocaleString('en-US')} stocks · downloaded ${formatDateTime(data.prices.newest_fetched_at)}`
-                      : 'No prices downloaded yet. Price Breadth shows n/a until they are.'}
-                  </p>
-                  <p
-                    className={`text-xs ${data.price_job.state === 'failed' || data.price_job.state === 'interrupted' ? 'text-brand-negative' : 'text-[var(--color-muted)]'}`}
-                  >
-                    {priceJobText(data.price_job, new Date())}
-                  </p>
-                  {priceError !== null && (
-                    <p role="alert" className="text-xs text-brand-negative mt-1">
-                      {priceError}
-                    </p>
-                  )}
-                </div>
-                <Tooltip label="Download fresh closing prices for every ETF holding from Yahoo (about 8 minutes). Signed with your name above.">
-                  <button
-                    type="button"
-                    disabled={
-                      priceBusy ||
-                      data.price_job.state === 'running' ||
-                      (data.price_job.next_manual_at !== null && new Date(data.price_job.next_manual_at) > new Date())
-                    }
-                    onClick={() => void handleDownloadPrices()}
-                    className={SMALL_BUTTON}
-                  >
-                    Download prices
-                  </button>
-                </Tooltip>
-              </div>
-            </section>
+              </>
+            )}
           </>
         )}
       </div>

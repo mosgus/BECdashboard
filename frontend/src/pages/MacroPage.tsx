@@ -62,10 +62,10 @@ export function MacroPage(): JSX.Element {
     loadDataStatus()
   }, [loadDataStatus])
 
-  // A new snapshot was built while the Data dialog was open. Bypasses the load-once cache; the server
+  // A new snapshot was built while the Data dialog was open. Refreshes the load-once cache; the server
   // answers 304 when nothing changed. A failure keeps the data already on screen.
   const reloadScorecard = useCallback(() => {
-    getMacroScorecard()
+    loadMacroScorecard.refresh()
       .then((data) => setState({ status: 'ready', data }))
       .catch(() => {})
     loadDataStatus()
@@ -179,7 +179,12 @@ export function MacroPage(): JSX.Element {
           <SectorsThemes />
         )}
       </main>
-      <MacroDataDialog open={dataOpen} onClose={() => setDataOpen(false)} onSnapshotChanged={reloadScorecard} />
+      <MacroDataDialog
+        open={dataOpen}
+        onClose={() => setDataOpen(false)}
+        onSnapshotChanged={reloadScorecard}
+        initialSection={view === 'sectors' ? 'sectors' : 'markets'}
+      />
       {guideOpen && <MacroGuide onClose={() => setGuideOpen(false)} />}
     </div>
   )

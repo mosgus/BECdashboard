@@ -1,6 +1,6 @@
 # Contract 0237 — Sectors & Themes: the Data dialog section, freshness and activity (phase 5c)
 
-**Status:** open <!-- open | in-progress | reported | accepted | rejected | abandoned -->
+**Status:** accepted <!-- open | in-progress | reported | accepted | rejected | abandoned -->
 **Assigned to:** sonnet <!-- haiku | sonnet -->
 **Author:** planner (opus)
 
@@ -224,3 +224,35 @@ State which files you created or edited. Coders never launch a browser.
 ## Open questions
 
 None. If a backend response does not match these types, report `BLOCKED` with the field. Do not change the backend.
+
+---
+
+## Report (coder, sonnet): COMPLETE
+
+tsc exit 0; 663 tests passed (baseline 646, plus 17); the build passed; oxlint was clean; awk and both greps were clean. Created SectorDataSection.tsx, sectorData.ts and sectorData.test.ts.
+Modified client.ts, MacroDataDialog.tsx (section switch and shared NameField), MacroPage.tsx (initialSection), SectorsThemes.tsx, macroActivity.ts,
+MacroActivityIndicator.tsx (tooltip) and macroActivity.test.ts (3 added). Deviations:
+- SECTION_BUTTON/ON/OFF constants instead of layering SMALL_BUTTON;
+- UploadIcon and Spinner copied, to avoid an import cycle;
+- no duplicate heading;
+- the saved message persists;
+- STALE_PULL_DAYS = 14 is its own constant.
+
+## Planner audit (2026-12-03): ACCEPTED
+
+- Re-ran tsc (OK), `npm run test` (663 passed) and `npm run build` (OK). The only >300-char line is a pre-existing one in client.ts (AttributionResponse).
+- `git diff -w MacroDataDialog.tsx`: the only removed lines are the old props/DialogBody signature and the name-field block, which moved to NameField.
+- **Render (criterion 5)** ran on an isolated stack: a stub API on :8766 serving prod's real `/macro/data` (read-only copy) and prod's `/macro/sectors/data`, with
+  pulls 2 and 3 marked deleted so the newest live pull is 15 days old, and `sector_running: true`. Vite ran on :5180 with headless Chrome.
+  - **Opened from Markets:** Markets=true, Sectors=false; one name field; the Markets content was intact (sample data, status, the 3 slots, prices).
+  - **Opened from the Sectors view:** Sectors=true; one name field. Shown: "Page built from the uploaded pulls on 03/12/26 13:21.", "Last update: refolded 3 (…)",
+    "Weekly pull · Bloomberg", the newest live pull 18 Nov 2026, "Open for upload", Drop zone, Refresh workbook (href /macro/sectors/template), Delete newest pull,
+    How to get it, and History (3), with 2 struck-through deleted rows.
+  - **View:** the warning "The newest weekly pull is 15 days old (18 Nov 2026)…" and "Data as of 02 Dec 2026." appeared.
+  - **Header:** "Updating Sectors & Themes".
+  - **Delete:** the first click shows "Confirm delete (18 Nov 2026)".
+  - No EXCEPTION and no console error.
+- **Not checked:** dark/light colours. Only existing tokens are used.
+- **Gap found (contract omission, not coder error):** `cachedLoader` is never refreshed. The onEnded reload fetches fresh data, but toggling Markets →
+  Sectors & Themes remounts SectorsThemes and serves the cached pre-update snapshot. MacroPage's reloadScorecard has the same latent bug, seen on
+  navigating away and back. Fixed by **0239**.

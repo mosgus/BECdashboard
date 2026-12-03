@@ -94,3 +94,21 @@ describe('priceJobText', () => {
     )
   })
 })
+
+describe('macroActivityLabel for Sectors & Themes', () => {
+  it('says the sector page is updating when only that is running', () => {
+    expect(macroActivityLabel({ ...activity({}), sector_running: true })).toBe('Updating Sectors & Themes')
+  })
+
+  it('lets a Markets job win when both run', () => {
+    expect(macroActivityLabel({ ...activity({ state: 'running', phase: 'downloading', chunk: 2, chunks: 18 }), sector_running: true })).toBe(
+      'Downloading Macro prices (2/18)',
+    )
+    expect(macroActivityLabel({ ...activity({}, true), sector_running: true })).toBe('Rebuilding Macro scorecard')
+  })
+
+  it('is null when sector_running is false or absent', () => {
+    expect(macroActivityLabel({ ...activity({}), sector_running: false })).toBeNull()
+    expect(macroActivityLabel(activity({}))).toBeNull()
+  })
+})
