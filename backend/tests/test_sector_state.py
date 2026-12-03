@@ -12,6 +12,7 @@ from app.sector_inputs import TOTAL_RETURN_FIELD, ParsedArchive, ParsedPull, loa
 from app.sector_rotation import total_return
 from app.sector_state import SectorState, build_from_state, fold, initial_state, load_state, main, update
 from app.sector_store import delete_newest, load_archive, prune_parsed, store_archive, store_pull
+from app.sector_rotation import TREND_VALUES, trend_inputs, trend_table
 from tests.sector_fixtures import archive as archive_files
 from tests.sector_fixtures import bdh_rows, hist_rows, pull, trend_rows
 
@@ -132,9 +133,10 @@ def test_the_oldest_pulls_currency_wins_and_reits_are_collected():
     assert state.pull_currency == {"AAA UN Equity": "EUR", "REIT UN Equity": "JPY"}
     assert state.base_currency == {"ZZZ UN Equity": "USD"}                                    # the archive's own map is untouched
     assert state.archive.reit_ids == frozenset({"PLD UN Equity", "REIT UN Equity"})
-    assert [(t[1], len(t[2])) for t in state.archive.trend] == [("PLD UN Equity", 12), ("AAA UN Equity", 12),
-                                                                   ("AAA UN Equity", 12), ("REIT UN Equity", 12)]
-    assert state.archive.trend[1][0] == pd.Timestamp("2026-11-18") and state.archive.trend[3][0] == pd.Timestamp("2026-11-30")
+    trend = state.archive.trend                                                               # columns since 0240, one row per item row
+    assert list(trend.columns) == ["date", "id", "gaap", *TREND_VALUES]
+    assert list(trend["id"].astype(str)) == ["PLD UN Equity", "AAA UN Equity", "AAA UN Equity", "REIT UN Equity"]
+    assert trend["date"].iloc[1] == pd.Timestamp("2026-11-18") and trend["date"].iloc[3] == pd.Timestamp("2026-11-30")
     assert arch.currency == {"ZZZ UN Equity": "USD"} and len(arch.trend) == 1                   # the inputs were not modified
 
 
@@ -182,6 +184,21 @@ def test_the_stored_text_columns_are_categoricals_after_every_step():
     assert state.archive.hist["fpr"].dtype == "int64"                                                 # untouched
 
 
+def test_the_state_s_trend_columns_give_the_same_trend_inputs_as_the_rows():
+    arch, pulls = make_archive(), three_pulls()
+    by_rows = trend_inputs(arch, pulls).sort_values(["date", "id"]).reset_index(drop=True)
+    by_state = trend_inputs(fold_all(arch, pulls).archive, []).sort_values(["date", "id"]).reset_index(drop=True)
+    pd.testing.assert_frame_equal(by_state, by_rows)
+
+
+def test_trend_table_reads_items_as_his_num_does():
+    items = (1, 2.5, True, "x", None, 4, "gaap ", 7, 8, 9, 10, 11)
+    ifrs = items[:6] + ("IFRS",) + items[7:]
+    t = trend_table([(pd.Timestamp("2026-12-02"), "A UN Equity", items), (pd.Timestamp("2026-12-02"), "B UN Equity", ifrs)])
+    assert t["v0"].tolist() == [1.0, 1.0] and t["v1"].tolist() == [2.5, 2.5] and t["v2"].tolist() == [1.0, 1.0]
+    assert t[["v3", "v4", "v6"]].isna().all().all() and t["gaap"].tolist() == [True, False]
+
+
 # ------------------------------------------------------------------ the DB: fixtures
 def digest(archive: ParsedArchive, pulls: list) -> dict:
     """A stand-in for the model: the whole archive the model would be given, as plain values (order and all). The model
@@ -195,7 +212,7 @@ def digest(archive: ParsedArchive, pulls: list) -> dict:
         "hist": rows(archive.hist, False), "members": rows(archive.members, False), "total_return": rows(archive.total_return, True),
         "fx": rows(archive.fx, True), "fwd_pe": rows(archive.fwd_pe, True),
         "value": {k: rows(v, True) for k, v in sorted(archive.value.items())},
-        "trend": [[str(t), i, [str(x) for x in items]] for t, i, items in archive.trend],
+        "trend": rows(archive.trend, False),
         "reit_ids": sorted(archive.reit_ids), "currency": sorted(archive.currency.items()),
     }
 

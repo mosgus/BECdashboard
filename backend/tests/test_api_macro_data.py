@@ -192,7 +192,7 @@ def test_a_locked_slot_is_429_with_the_unlock_time(db_mode, clock, rebuilds, cli
 
     assert response.status_code == 429
     detail = response.json()["detail"]
-    assert detail["unlocks_at"] == (T + timedelta(hours=24)).isoformat()
+    assert detail["unlocks_at"] == (T + timedelta(hours=12)).isoformat()
     assert SLOT in detail["message"]
     assert rebuilds == []
 

@@ -13,7 +13,8 @@ Two child processes, so neither inherits the other's memory:
      one file and EACH pull to its own file, so the streaming path can really load them one at a time (as
      sector_store.iter_live_pulls does from the database). With --pulls N > 3, the extra pulls are copies of the newest real pull
      with `pulled` moved on a week at a time (and their membership snapshots re-dated to match): a stress test of the per-pull
-     overhead. Their Hist rows duplicate the real pull's, so they add no merged-history rows; a real year adds roughly 3-5k rows a
+     overhead. Since 2026-12-03 their trend rows are re-dated too (each real pull's "Trend today" block carries its own date, so
+     those rows accumulate). Their Hist rows duplicate the real pull's, so they add no merged-history rows; a real year adds roughly 3-5k rows a
      week (~5-10 MB in total), which the planner allows for in the budget's margin. Their output is NOT the real snapshot.
   2. measure: a fresh interpreter loads the pickles and runs sector_snapshot.build_from_parsed (default) or build_from_stream
      (--stream, pulls loaded lazily oldest first), then reports peak RSS (ru_maxrss), wall time and the snapshot sha.
@@ -47,7 +48,8 @@ PREPARE = textwrap.dedent("""
     newest = pulls[-1]
     for k in range(1, n_pulls - len(pulls) + 1):
         when = newest.pulled + pd.Timedelta(weeks=k)
-        pulls.append(dataclasses.replace(newest, pulled=when, members=newest.members.assign(asof=when)))
+        trend = [(when if d == newest.pulled else d, i, it) for d, i, it in newest.trend]  # its own "Trend today" date, as a real pull has
+        pulls.append(dataclasses.replace(newest, pulled=when, members=newest.members.assign(asof=when), trend=trend))
     with open(f"{out}/archive.pkl", "wb") as f:
         pickle.dump(archive, f, protocol=pickle.HIGHEST_PROTOCOL)
     for i, p in enumerate(pulls):

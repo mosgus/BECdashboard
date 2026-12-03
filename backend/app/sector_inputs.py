@@ -80,8 +80,8 @@ class ParsedArchive:
     fwd_pe: pd.DataFrame  # main "Fwd PE (BDH)"
     total_return: pd.DataFrame  # bi "Total Return", field=TOTAL_RETURN_FIELD
     reit_ids: frozenset[str]  # bi "IDs" rows from row 2: column C where str(column D) starts "6010"
-    trend: list[tuple[pd.Timestamp, str, tuple]]  # bi sheets titled "Trend 20...", workbook order,
-    #   TREND_ITEMS_ARCHIVE items, "today" = ARCHIVE_DATE
+    trend: list[tuple[pd.Timestamp, str, tuple]] | pd.DataFrame  # bi sheets titled "Trend 20...", workbook order,
+    #   TREND_ITEMS_ARCHIVE items, "today" = ARCHIVE_DATE; a SectorState's archive holds it as sector_rotation.trend_table columns
     currency: dict[str, str]  # adr_fx "Currency" rows from row 3: column C (ends "Equity") -> column D
     fx: pd.DataFrame  # adr_fx "FX"
     value: dict[str, pd.DataFrame]  # value-file VALUE_TABS present -> _bdh_tab frame

@@ -13,7 +13,7 @@ or back-filled, and prunes the parsed copy of old pulls (their workbooks stay, s
 
 The `id` and `group` columns of the stored hist and members are categoricals: ~900 distinct IDs over ~650k rows.
 
-Tier 3: app.sector_inputs, app.sector_snapshot, and (for the stored state, imported where used) app.db, app.models, app.sector_store.
+Tier 3: app.sector_inputs, app.sector_rotation, app.sector_snapshot, and (for the stored state, imported where used) app.db, app.models, app.sector_store.
 """
 
 import dataclasses
@@ -26,9 +26,10 @@ import pandas as pd
 
 from app.sector_inputs import VALUE_TABS, ParsedArchive, ParsedPull, load_hist, parse_pull
 from app.sector_blob import dumps, loads
+from app.sector_rotation import trend_table
 from app.sector_snapshot import build_from_parsed
 
-STATE_VERSION = 1  # bump when SectorState / fold change what a state holds: stored states are then rebuilt from the archive
+STATE_VERSION = 2  # bump when SectorState / fold change what a state holds: stored states are then rebuilt from the archive
 STATES_KEPT = 2
 
 
@@ -47,6 +48,7 @@ def _compact(archive: ParsedArchive) -> ParsedArchive:
     archive.hist["id"] = archive.hist["id"].astype("category")
     archive.members["group"] = archive.members["group"].astype("category")
     archive.members["id"] = archive.members["id"].astype("category")
+    archive.trend["id"] = archive.trend["id"].astype("category")
     return archive
 
 
@@ -54,7 +56,7 @@ def initial_state(archive: ParsedArchive) -> SectorState:
     """The archive as a state with nothing folded. `hist` goes through the merge with no pulls, which applies the archive's own
     rename and de-duplication, with its index reset."""
     hist = load_hist(archive, []).reset_index(drop=True)
-    shaped = dataclasses.replace(archive, hist=hist, members=archive.members.copy())
+    shaped = dataclasses.replace(archive, hist=hist, members=archive.members.copy(), trend=trend_table(archive.trend))
     return SectorState(_compact(shaped), dict(archive.currency), {}, (), None)
 
 
@@ -74,13 +76,14 @@ def fold(state: SectorState, pull: ParsedPull, pull_id: int = 0) -> SectorState:
     for name in VALUE_TABS:
         if name in pull.bdh:
             value[name] = pull.bdh[name].combine_first(value[name]).sort_index() if name in value else pull.bdh[name]
-    pull_currency, reit, trend = dict(state.pull_currency), set(a.reit_ids), list(a.trend)
+    pull_currency, reit = dict(state.pull_currency), set(a.reit_ids)
     for date, i, items in pull.trend:
         if isinstance(items[12], str) and len(items[12]) == 3 and i not in pull_currency:
             pull_currency[i] = items[12]  # the oldest pull's value survives, as it does in his newest-first loop
         if str(items[13]).startswith("6010"):
             reit.add(i)
-        trend.append((date, i, tuple(items[:12])))
+
+    trend = a.trend if not pull.trend else pd.concat([a.trend, trend_table(pull.trend)], ignore_index=True)  # the pull's items 0-11
     folded = dataclasses.replace(
         a,
         hist=load_hist(a, [pull]).reset_index(drop=True),  # the pull's rows first, then the history so far: newest wins

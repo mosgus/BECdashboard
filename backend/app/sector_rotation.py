@@ -148,11 +148,28 @@ def _fx(ccy_new: dict, archive: ParsedArchive, pulls: Sequence[ParsedPull]):
     return {**ccy, **ccy_new}, fx
 
 
+TREND_VALUES = [f"v{k}" for k in range(12)]
+
+
+def trend_table(rows) -> pd.DataFrame:
+    """(date, id, items) trend rows as columns: date, id, the GAAP flag (item 6) and items 0-11 as float, read as his loop's
+    num() reads them (int or float -> float, anything else -> NaN). The consolidated state stores its trend rows this way:
+    as tuples they were the largest part of its memory."""
+    num = lambda v: float(v) if isinstance(v, (int, float)) else np.nan
+    rows = list(rows)
+    cols = {"date": [r[0] for r in rows], "id": [r[1] for r in rows],
+            "gaap": [isinstance(r[2][6], str) and r[2][6].upper().startswith("GAAP") for r in rows]}
+    for k, c in enumerate(TREND_VALUES):
+        cols[c] = [num(r[2][k]) for r in rows]
+    return pd.DataFrame(cols)
+
+
 def trend_inputs(archive: ParsedArchive, pulls: Sequence[ParsedPull]) -> pd.DataFrame:
     """Per company and calculation date: prev / cur / fwd net income in USD (REITs: FFO x shares). Archive
-    quarter-ends + one 'today' per refresh pull (which also carries currency and industry group)."""
+    quarter-ends + one 'today' per refresh pull (which also carries currency and industry group). `archive.trend` is
+    either the parsed rows or, in a consolidated state, already a trend_table."""
     reit = set(archive.reit_ids)
-    raw = list(archive.trend)
+    parts = [archive.trend if isinstance(archive.trend, pd.DataFrame) else trend_table(archive.trend)]
     ccy_new = {}
     for p in order_pulls(pulls):
         for date, i, items in p.trend:
@@ -160,19 +177,18 @@ def trend_inputs(archive: ParsedArchive, pulls: Sequence[ParsedPull]) -> pd.Data
                 ccy_new[i] = items[12]
             if str(items[13]).startswith("6010"):
                 reit.add(i)
-            raw.append((date, i, items[:12]))
+        parts.append(trend_table(p.trend))
+    nonempty = [part for part in parts if len(part)]
+    f = pd.concat(nonempty, ignore_index=True) if nonempty else parts[0]
 
-    num = lambda v: float(v) if isinstance(v, (int, float)) else np.nan
-    recs = []
-    for date, i, items in raw:
-        v = [num(x) for x in items]
-        gaap = isinstance(items[6], str) and items[6].upper().startswith("GAAP")
-        ni = v[3:6] if gaap else v[0:3]
-        if i in reit and not np.isnan(v[8]):
-            ni = [v[7] * v[11], v[8] * v[10], v[9] * v[10]]
-        recs.append((date, ALIASES.get(i, i), i in ALIASES, *ni))
+    v = f[TREND_VALUES].to_numpy(dtype=float)
+    ni = np.where(f["gaap"].to_numpy(dtype=bool)[:, None], v[:, 3:6], v[:, 0:3])
+    ids = f["id"].astype(object)
+    is_reit = ids.isin(reit).to_numpy() & ~np.isnan(v[:, 8])
+    ni = np.where(is_reit[:, None], np.column_stack([v[:, 7] * v[:, 11], v[:, 8] * v[:, 10], v[:, 9] * v[:, 10]]), ni)
     # re-domiciled companies appear under the old and the current ID: count them once, preferring the current ID
-    t = (pd.DataFrame(recs, columns=["date", "id", "old_id", "prev", "cur", "fwd"])
+    t = (pd.DataFrame({"date": f["date"].to_numpy(), "id": ids.map(lambda i: ALIASES.get(i, i)).to_numpy(),
+                       "old_id": ids.isin(set(ALIASES)).to_numpy(), "prev": ni[:, 0], "cur": ni[:, 1], "fwd": ni[:, 2]})
          .sort_values("old_id", kind="stable").drop_duplicates(["date", "id"]).drop(columns="old_id"))
     ccy, fx = _fx(ccy_new, archive, pulls)
     if ccy is None:     # no currency data yet: leave out the foreign reporters rather than mix currencies

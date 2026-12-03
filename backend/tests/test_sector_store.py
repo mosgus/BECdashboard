@@ -90,11 +90,11 @@ def test_the_gate_follows_the_markets_rule_and_is_checked_before_parsing(db_mode
     calls = never_parse(monkeypatch)
     with pytest.raises(UploadLocked) as locked:
         store("c.xlsx", good_pull(d(2026, 12, 2)), T + H + timedelta(seconds=1))
-    assert locked.value.unlocks_at == T + 24 * H
+    assert locked.value.unlocks_at == T + 12 * H
     assert calls == []                                                           # refused before any child started
     monkeypatch.setattr(sector_ingest, "parse_in_child", real_parse)
 
-    status = store("c.xlsx", good_pull(d(2026, 12, 2)), T + 24 * H)
+    status = store("c.xlsx", good_pull(d(2026, 12, 2)), T + 12 * H)
     assert [r[2] for r in rows()] == [True, False, True]                         # the third upload opened a new window
     assert status.gate.allowed and not status.gate.opens_window
 
@@ -153,7 +153,7 @@ def test_delete_newest_removes_the_latest_pull_date_and_is_never_gated(db_mode):
 def test_deleting_does_not_reopen_the_gate(db_mode):
     store("a.xlsx", good_pull(d(2026, 11, 18)))
     status = delete_newest("Gunnar", T + 2 * H)
-    assert not status.gate.allowed and status.gate.locked_until == T + 24 * H     # `T` is read from the deleted opener too
+    assert not status.gate.allowed and status.gate.locked_until == T + 12 * H     # `T` is read from the deleted opener too
 
 
 # ------------------------------------------------------------------ 6. child validation

@@ -155,7 +155,7 @@ def test_a_locked_gate_is_429_with_when_it_opens(db_mode, client, updates):
 
     assert response.status_code == 429
     detail = response.json()["detail"]
-    assert detail["unlocks_at"] == (opened + timedelta(hours=24)).isoformat() and "locked until" in detail["message"]
+    assert detail["unlocks_at"] == (opened + timedelta(hours=12)).isoformat() and "locked until" in detail["message"]
     assert updates == [] and pull_count(client) == 1
 
 
