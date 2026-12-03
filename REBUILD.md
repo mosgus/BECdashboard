@@ -2987,6 +2987,7 @@ contract plus a frontend contract where needed, as 0167/0168 were.
    - **Every string passes `toPdfText`.** The planner verified that one non-WinAnsi character
      (`→`, `★`, `−`) re-encodes the whole line as two-byte garbage, and that this leaves NUL bytes in
      the output. The tests assert that there are none.
+7. **Gunnar's BEC check (2026-12-03):** the PDF was good (score 62/amber, text selectable, clean breaks). No new sections for now; charts/projections deferred (hand-drawn charts or screen captures, slow non-reproducible Monte Carlo). He keeps 1-share holdings. **0241 ACCEPTED 2026-12-03 (render-checked):** method notes under Performance (buy-and-hold, cash 0%), Holdings (fixed weights) and Optimizer (invested only), plus an attribution delay note; a Shares column; `reportPercent` (<0.1%, no -0.0%). **Open methodology question:** Performance/stress treat cash at 0% while Sharpe subtracts rf and attribution credits T-bills (+3.77% on BEC). Ask Gunnar whether cash should earn rf.
 
 **Score components decided 2026-11-08 (Gunnar approved the table).** This replaces the 2026-10-26
 plan's "holdout Sharpe". The walk-forward probe (0179) showed that holdout Sharpe ranks don't persist

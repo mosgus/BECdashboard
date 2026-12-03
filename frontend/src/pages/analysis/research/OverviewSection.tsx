@@ -195,6 +195,9 @@ export function OverviewSection({ onOpenMemo }: { onOpenMemo: () => void }): JSX
         generatedOn,
         holdingsCount: portfolio.positions.length,
         cashPct: portfolio.cashWeight,
+        shares: Object.fromEntries(
+          portfolio.positions.flatMap((position) => (position.shares === undefined ? [] : [[position.ticker, position.shares]])),
+        ),
         score,
         risk: risk.status === 'ready' ? risk.response : null,
         performance: performance.status === 'ready' ? performance.response : null,

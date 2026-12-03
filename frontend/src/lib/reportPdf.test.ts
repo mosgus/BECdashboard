@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { AttributionResponse, CompareResponse, PerformanceResponse, RiskResponse } from '../api/client'
 import type { DecisionMemo } from './memo'
 import { buildResearchReport, pdfScoreVisual, REPORT_SECTIONS, reportFilename, tintHex, toPdfText } from './reportPdf'
+import { reportPercent } from './reportPdf'
 import type { ReportInput } from './reportPdf'
 import { computeScore } from './score'
 
@@ -155,6 +156,27 @@ const fullInput: ReportInput = {
 }
 
 describe('reportPdf', () => {
+  it('formats portfolio percentages without tiny or negative zero values', () => {
+    expect(reportPercent(0.219)).toBe('21.9%')
+    expect(reportPercent(0.001)).toBe('0.1%')
+    expect(reportPercent(0.0002)).toBe('<0.1%')
+    expect(reportPercent(0)).toBe('0.0%')
+    expect(reportPercent(-0.0004)).toBe('0.0%')
+    expect(reportPercent(-0.05)).toBe('-5.0%')
+  })
+
+  it('includes shares only when share counts are supplied', () => {
+    expect(buildResearchReport({ ...fullInput, shares: { MSFT: 10, AAPL: 1 } }).output()).toContain('(Shares) Tj')
+    expect(buildResearchReport(fullInput).output()).not.toContain('(Shares) Tj')
+  })
+
+  it('explains how the performance, risk and optimizer tables are measured', () => {
+    const output = buildResearchReport(fullInput).output()
+    expect(output).toContain('Buy-and-hold')
+    expect(output).toContain('held fixed')
+    expect(output).toContain('Invested holdings only')
+  })
+
   it('maps unsupported characters to WinAnsi-safe text', () => {
     expect(toPdfText('2023-01-01 → 2026-01-01')).toBe('2023-01-01 to 2026-01-01')
     expect(toPdfText('t = 2.4 ★')).toBe('t = 2.4 *')

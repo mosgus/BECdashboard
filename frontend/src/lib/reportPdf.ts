@@ -40,6 +40,8 @@ export interface ReportInput {
   generatedOn: string
   holdingsCount: number
   cashPct: number
+  /** Shares held per ticker, from the portfolio's positions. Tickers without a share count are absent. */
+  shares?: Record<string, number>
   score: ResearchScore
   risk: RiskResponse | null
   performance: PerformanceResponse | null
@@ -229,6 +231,15 @@ function formatMetric(value: number | null | undefined): string {
   return value == null ? '—' : value.toFixed(2)
 }
 
+/** A share of the portfolio as "21.9%". A positive value under 0.05% reads "<0.1%" (a held position, not an empty one), and
+ * a value that rounds to zero never prints as "-0.0%". */
+export function reportPercent(value: number): string {
+  const pct = value * 100
+  if (pct > 0 && pct < 0.05) return '<0.1%'
+  if (Math.abs(pct) < 0.05) return '0.0%'
+  return `${pct.toFixed(1)}%`
+}
+
 function scoreSection(ctx: ReportContext, input: ReportInput): void {
   const { score } = input
   const visual = pdfScoreVisual(score)
@@ -306,6 +317,10 @@ function performanceSection(ctx: ReportContext, input: ReportInput): void {
     ['Metric', 'Portfolio', response.market_ticker, 'Difference'],
     performanceRows(response).map((row) => [row.label, row.portfolio, row.benchmark, row.diff]),
   )
+  ctx.paragraph(
+    "Buy-and-hold: today's weights are set at the start of the window and then drift with prices. Cash is held at a 0% return.",
+    { fontSize: 8, color: MUTED },
+  )
 }
 
 function riskSection(ctx: ReportContext, input: ReportInput): void {
@@ -316,14 +331,23 @@ function riskSection(ctx: ReportContext, input: ReportInput): void {
     `Portfolio volatility ${(response.portfolio_vol * 100).toFixed(2)}% · beta ${response.portfolio_beta.toFixed(2)} · effective holdings ${response.effective_holdings.toFixed(1)} · top-5 weight ${(response.top5_weight * 100).toFixed(1)}%`,
   )
   ctx.table(
-    ['Ticker', 'Weight', 'Volatility', 'Beta', 'Risk share'],
+    input.shares !== undefined && Object.keys(input.shares).length > 0
+      ? ['Ticker', 'Shares', 'Weight', 'Volatility', 'Beta', 'Risk share']
+      : ['Ticker', 'Weight', 'Volatility', 'Beta', 'Risk share'],
     riskRows(response).map((row) => [
       row.ticker,
-      `${(row.weight * 100).toFixed(1)}%`,
+      ...(input.shares !== undefined && Object.keys(input.shares).length > 0
+        ? [input.shares[row.ticker]?.toLocaleString('en-US', { maximumFractionDigits: 4 }) ?? '—']
+        : []),
+      reportPercent(row.weight),
       `${(row.vol * 100).toFixed(2)}%`,
       row.beta.toFixed(2),
-      row.riskShare === null ? '—' : `${(row.riskShare * 100).toFixed(1)}%`,
+      row.riskShare === null ? '—' : reportPercent(row.riskShare),
     ]),
+  )
+  ctx.paragraph(
+    "Today's weights held fixed every day of the window, so volatility and beta differ slightly from the buy-and-hold Performance figures. Risk share is each holding's part of the portfolio's volatility; the shares add up to 100%.",
+    { fontSize: 8, color: MUTED },
   )
 }
 
@@ -340,6 +364,12 @@ function attributionSection(ctx: ReportContext, input: ReportInput): void {
     contributionRows(response).map((row) => [row.label, row.text]),
   )
   ctx.paragraph(attributionFootnote(response), { fontSize: 8, color: MUTED })
+  if (input.performance !== null && response.end < input.performance.end) {
+    ctx.paragraph(
+      'Factor data is published with a delay of a month or two, so this window ends earlier than the others in this report.',
+      { fontSize: 8, color: MUTED },
+    )
+  }
 }
 
 function winCount(stat: { wins: number; of: number } | null): string {
@@ -366,6 +396,10 @@ function comparisonSection(ctx: ReportContext, input: ReportInput): void {
             formatMetric(row.inSample?.sharpe),
           ],
     ),
+  )
+  ctx.paragraph(
+    "Invested holdings only: cash is left out and the weights are scaled to 100%, so the current portfolio's Sharpe here differs from the Performance table's.",
+    { fontSize: 8, color: MUTED },
   )
 }
 
