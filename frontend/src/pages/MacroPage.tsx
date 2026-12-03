@@ -4,6 +4,8 @@ import { ApiError, getMacroScorecard } from '../api/client'
 import type { MacroScorecardResponse } from '../api/client'
 import { MacroDataDialog } from '../components/MacroDataDialog'
 import { MacroFundamentals } from '../components/MacroFundamentals'
+import { HelpButton } from '../components/GuidePanel'
+import { MacroGuide } from '../components/MacroGuide'
 import { MacroQuadrant } from '../components/MacroQuadrant'
 import { MacroScorecard } from '../components/MacroScorecard'
 import { Tooltip } from '../components/Tooltip'
@@ -30,6 +32,7 @@ export function MacroPage(): JSX.Element {
   const [groupKey, setGroupKey] = useState<string | null>(null)
   const [tab, setTab] = useState<Tab>('equity')
   const [dataOpen, setDataOpen] = useState(false)
+  const [guideOpen, setGuideOpen] = useState(false)
 
   useEffect(() => {
     loadMacroScorecard()
@@ -76,11 +79,16 @@ export function MacroPage(): JSX.Element {
               Macro analysis of the broader economy & financial markets.
             </p>
           </div>
-          <Tooltip label="Download sample data and upload new files to update this page">
+          <div className="flex items-center gap-2">
+            <HelpButton
+              tooltip="Open a guide to reading the Macro scorecard: what each colour and column means"
+              onClick={() => setGuideOpen(true)}
+            />
+            <Tooltip label="Download sample data and upload new files to update this page">
             <button
               type="button"
               onClick={() => setDataOpen(true)}
-              className="inline-flex items-center gap-2 text-sm font-medium px-4 py-2 rounded-[var(--radius-btn)] bg-brand-primary text-white hover:opacity-90"
+              className="inline-flex items-center gap-2 text-sm font-medium px-4 py-2 rounded-[var(--radius-btn)] bg-brand-primary text-black hover:opacity-90"
             >
               <svg aria-hidden="true" width={16} height={16} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
                 <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
@@ -89,7 +97,8 @@ export function MacroPage(): JSX.Element {
               </svg>
               Data
             </button>
-          </Tooltip>
+            </Tooltip>
+          </div>
         </div>
 
         {state.status === 'loading' && <p className="text-sm text-[var(--color-muted)]">Loading…</p>}
@@ -130,6 +139,7 @@ export function MacroPage(): JSX.Element {
         )}
       </main>
       <MacroDataDialog open={dataOpen} onClose={() => setDataOpen(false)} onSnapshotChanged={reloadScorecard} />
+      {guideOpen && <MacroGuide onClose={() => setGuideOpen(false)} />}
     </div>
   )
 }
