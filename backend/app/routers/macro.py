@@ -46,6 +46,7 @@ from app.schemas import (
 router = APIRouter(prefix="/macro", tags=["macro"])
 
 SNAPSHOT_PATH = Path(__file__).resolve().parents[2] / "hard_data" / "macro_scorecard.json"
+SECTOR_SNAPSHOT_PATH = Path(__file__).resolve().parents[2] / "hard_data" / "sector_snapshot.json"
 XLSX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 ZIP_NAME = "macro_sample_data.zip"
 _SLOT_BY_ID = {slot.id: slot for slot in SLOTS}
@@ -58,6 +59,13 @@ def _snapshot() -> tuple[bytes, str]:
     # Served as the stored bytes rather than parsed and re-serialized: the file is ~1 MB of chart
     # series, and FastAPI's JSON encoding of it would cost more than the request is worth.
     body = SNAPSHOT_PATH.read_bytes()
+    return body, _etag(body)
+
+
+@lru_cache(maxsize=1)
+def _sector_snapshot() -> tuple[bytes, str]:
+    """The fixed Sectors & Themes snapshot, as stored bytes (see _snapshot)."""
+    body = SECTOR_SNAPSHOT_PATH.read_bytes()
     return body, _etag(body)
 
 
@@ -129,6 +137,18 @@ def get_scorecard(if_none_match: str | None = Header(default=None)) -> Response:
         body, etag = _current()
     except FileNotFoundError:
         raise HTTPException(status_code=503, detail="Macro scorecard snapshot not found")
+    headers = {"ETag": etag, "Cache-Control": "no-cache"}
+    if _etag_matches(if_none_match, etag):
+        return Response(status_code=304, headers=headers)
+    return Response(content=body, media_type="application/json", headers=headers)
+
+
+@router.get("/sectors")
+def get_sector_snapshot(if_none_match: str | None = Header(default=None)) -> Response:
+    try:
+        body, etag = _sector_snapshot()
+    except FileNotFoundError:
+        raise HTTPException(status_code=503, detail="Sector snapshot not found")
     headers = {"ETag": etag, "Cache-Control": "no-cache"}
     if _etag_matches(if_none_match, etag):
         return Response(status_code=304, headers=headers)

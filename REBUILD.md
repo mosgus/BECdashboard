@@ -1556,6 +1556,19 @@ Weight-based portfolios keep the dilute-to-make-room form.
       c. a memory-optimisation contract (categorical IDs, dropping intermediates), guarded by the exact check, with an uncertain gain.
       
       Before choosing, check the live web process's own memory use in Render's Metrics tab.
+  - **Memory decision (Gunnar, 2026-12-02): option (c), memory optimisation.** He ruled out a bigger instance and a separate worker.
+    - **Planner probes, same day:**
+      - The stages build up peak memory: unpickle 146 MB → load_hist 255 → group_metrics 474 → scores 504.
+      - RSS is not returned after each step (current ≈ peak), so dropping intermediates helps little.
+      - Categorical `id` on hist alone gives 502 → 478 MB with the snapshot identical. Categorical `group` on members breaks a comparison inside the model.
+    - **So (c) means restructuring the ported functions**, e.g. integer-coded ids and groups through the merges, re-verified by
+      `sector_port_check.py` at every step.
+    - **Target:** about 250 MB peak, so it fits beside the web process. Confirm against Render's Metrics → Memory for the web service.
+    - The outcome is uncertain. If (c) falls short, the remaining options are:
+      - an incremental rebuild (store past weeks' results, recompute only the recent window), which is complex;
+      - free external compute (GitHub Actions on a schedule).
+  - **Frontend before phase 5 (planner, 2026-12-02):** **0229 accepted 2026-12-02** (render-checked). The Markets | Sectors & Themes tabs and the table are served from a fixed
+    `hard_data/sector_snapshot.json` via `GET /macro/sectors`, the same path the Markets tab took.
   - **Was open before phase 5 (now answered above):**
     1. **Render instance RAM.** His steps peak at about 420 MB RSS. If the instance is 512 MB, parse each upload once at upload time; 0225's per-file/merge split allows that.
     2. **Who does the weekly Bloomberg pull,** and is the cadence weekly? This sets the freshness threshold. Pulls look back 120 days, so a gap longer than that needs a bigger look-back.

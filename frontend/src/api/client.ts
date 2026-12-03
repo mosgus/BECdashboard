@@ -913,6 +913,131 @@ export async function getMacroScorecard(): Promise<MacroScorecardResponse> {
   return request<MacroScorecardResponse>('/macro/scorecard')
 }
 
+// ── Macro: Sectors & Themes (fixed snapshot from backend/hard_data, built by app/sector_snapshot.py) ──
+
+/** g / y / r = top 3 / middle / bottom 3 within the universe. */
+export type SectorStatus = 'g' | 'y' | 'r'
+
+export interface SectorColumn {
+  /** 'overall' or a pillar: momentum, revisions, trend, value (sectors only). */
+  key: string
+  label: string
+}
+
+export interface SectorCell {
+  key: string
+  cls: SectorStatus
+  /** Best-first rank within the universe; ties share the better slot. */
+  pos: number
+  /** Hover text: the value behind the colour and its rank. */
+  tip: string
+}
+
+export interface SectorRow {
+  group: string
+  name: string
+  /** Number of companies, for themes only. */
+  members: number | null
+  cells: SectorCell[]
+}
+
+export interface SectorBarItem {
+  group: string
+  name: string
+  short: string
+  value: number | null
+  text: string
+  cls: SectorStatus
+  pos: number
+}
+
+export interface SectorBar {
+  key: string
+  label: string
+  /** Best value first. */
+  items: SectorBarItem[]
+}
+
+export interface SectorRankRow {
+  group: string
+  name: string
+  short: string
+  /** Overall rank for each of rank_history.dates; null where the group has no row that week. */
+  ranks: (number | null)[]
+  status: (SectorStatus | null)[]
+  latest: number | null
+}
+
+export interface SectorRankHistory {
+  /** ISO dates, oldest first. */
+  dates: string[]
+  rows: SectorRankRow[]
+}
+
+export interface SectorHeatRow {
+  group: string
+  name: string
+  short: string
+  /** The S&P 500 row, drawn in bold. */
+  benchmark: boolean
+  /** 4-week net revision breadth at each month end; null where there is none. */
+  values: (number | null)[]
+  /** Diverging cell colour for each value, as '#RRGGBB'. */
+  colors: (string | null)[]
+}
+
+export interface SectorHeatmap {
+  /** ISO dates of the last data point in each month. */
+  months: string[]
+  rows: SectorHeatRow[]
+}
+
+export interface SectorLinePanel {
+  group: string
+  title: string
+  /** ISO dates. */
+  t: string[]
+  v: number[]
+  lo: number
+  hi: number
+  ticks: number[]
+}
+
+export interface SectorPePanel extends SectorLinePanel {
+  /** The group's forward P/E and the S&P 500's at each t. */
+  pe: number[]
+  spx_pe: number[]
+  mean: number
+}
+
+export interface SectorUniverse {
+  /** 'Sectors' or 'Baskets' (the themes). */
+  key: string
+  label: string
+  title: string
+  subtitle: string
+  /** ISO date the ranks are as of. */
+  asof: string
+  n: number
+  columns: SectorColumn[]
+  /** In rank order. */
+  rows: SectorRow[]
+  bars: SectorBar[]
+  rank_history: SectorRankHistory
+  breadth_heatmap: SectorHeatmap
+  breadth_lines: SectorLinePanel[]
+  pe_rel: SectorPePanel[]
+}
+
+export interface SectorSnapshot {
+  generated_at: string
+  universes: SectorUniverse[]
+}
+
+export async function getSectorSnapshot(): Promise<SectorSnapshot> {
+  return request<SectorSnapshot>('/macro/sectors')
+}
+
 export interface MacroGate {
   allowed: boolean
   opens_window: boolean

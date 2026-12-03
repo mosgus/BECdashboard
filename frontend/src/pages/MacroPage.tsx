@@ -9,6 +9,7 @@ import { HelpButton } from '../components/GuidePanel'
 import { MacroGuide } from '../components/MacroGuide'
 import { MacroQuadrant } from '../components/MacroQuadrant'
 import { MacroScorecard } from '../components/MacroScorecard'
+import { SectorsThemes } from '../components/SectorsThemes'
 import { Tooltip } from '../components/Tooltip'
 import { macroActivityStore } from '../lib/macroActivity'
 import { cachedLoader } from '../lib/macroStore'
@@ -21,6 +22,7 @@ type State =
   | { status: 'ready'; data: MacroScorecardResponse }
 
 type Tab = 'equity' | 'econ'
+type View = 'markets' | 'sectors'
 
 // One fetch per page load. Coming back to the tab reuses it, and a reload asks the server, which
 // answers 304 when the snapshot is unchanged.
@@ -33,6 +35,7 @@ export function MacroPage(): JSX.Element {
   const [state, setState] = useState<State>({ status: 'loading' })
   const [dataStatus, setDataStatus] = useState<MacroDataStatus | null>(null)
   const [groupKey, setGroupKey] = useState<string | null>(null)
+  const [view, setView] = useState<View>('markets')
   const [tab, setTab] = useState<Tab>('equity')
   const [dataOpen, setDataOpen] = useState(false)
   const [guideOpen, setGuideOpen] = useState(false)
@@ -118,43 +121,62 @@ export function MacroPage(): JSX.Element {
           </div>
         </div>
 
-        <MacroWarnings warnings={warnings} />
+        <div className="tabbar viewbar" role="group" aria-label="Macro view">
+          <Tooltip label="Show the country scorecards: equity and economic conditions by market">
+            <button type="button" aria-pressed={view === 'markets'} onClick={() => setView('markets')}>
+              Markets
+            </button>
+          </Tooltip>
+          <Tooltip label="Show the sector and theme rotation scorecards (Bloomberg Intelligence model)">
+            <button type="button" aria-pressed={view === 'sectors'} onClick={() => setView('sectors')}>
+              Sectors & Themes
+            </button>
+          </Tooltip>
+        </div>
 
-        {state.status === 'loading' && <p className="text-sm text-[var(--color-muted)]">Loading…</p>}
-        {state.status === 'error' && <p className="text-sm text-brand-negative">{state.message}</p>}
-
-        {group && (
+        {view === 'markets' ? (
           <>
-            <div className="tabbar groupbar" role="group" aria-label="Market group">
-              {groups.map((g) => (
-                <button key={g.key} type="button" aria-pressed={g.key === group.key} onClick={() => setGroupKey(g.key)}>
-                  {g.label}
-                </button>
-              ))}
-            </div>
-            <div className="tabbar" role="group" aria-label="Scorecard">
-              <button type="button" aria-pressed={tab === 'equity'} onClick={() => setTab('equity')}>
-                Equity Scorecard
-              </button>
-              <button type="button" aria-pressed={tab === 'econ'} onClick={() => setTab('econ')}>
-                Economic Scorecard
-              </button>
-            </div>
+            <MacroWarnings warnings={warnings} />
 
-            {tab === 'equity' ? (
-              <div key={group.key}>
-                <MacroScorecard scorecard={group.equity} />
-                <MacroQuadrant groupKey={group.key} groupLabel={group.label} points={group.quadrant} />
-                <MacroFundamentals
-                  groupLabel={group.label}
-                  regions={group.charts.regions}
-                  metrics={group.charts.metrics}
-                />
-              </div>
-            ) : (
-              <MacroScorecard key={group.key} scorecard={group.econ} econ />
+            {state.status === 'loading' && <p className="text-sm text-[var(--color-muted)]">Loading…</p>}
+            {state.status === 'error' && <p className="text-sm text-brand-negative">{state.message}</p>}
+
+            {group && (
+              <>
+                <div className="tabbar groupbar" role="group" aria-label="Market group">
+                  {groups.map((g) => (
+                    <button key={g.key} type="button" aria-pressed={g.key === group.key} onClick={() => setGroupKey(g.key)}>
+                      {g.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="tabbar" role="group" aria-label="Scorecard">
+                  <button type="button" aria-pressed={tab === 'equity'} onClick={() => setTab('equity')}>
+                    Equity Scorecard
+                  </button>
+                  <button type="button" aria-pressed={tab === 'econ'} onClick={() => setTab('econ')}>
+                    Economic Scorecard
+                  </button>
+                </div>
+
+                {tab === 'equity' ? (
+                  <div key={group.key}>
+                    <MacroScorecard scorecard={group.equity} />
+                    <MacroQuadrant groupKey={group.key} groupLabel={group.label} points={group.quadrant} />
+                    <MacroFundamentals
+                      groupLabel={group.label}
+                      regions={group.charts.regions}
+                      metrics={group.charts.metrics}
+                    />
+                  </div>
+                ) : (
+                  <MacroScorecard key={group.key} scorecard={group.econ} econ />
+                )}
+              </>
             )}
           </>
+        ) : (
+          <SectorsThemes />
         )}
       </main>
       <MacroDataDialog open={dataOpen} onClose={() => setDataOpen(false)} onSnapshotChanged={reloadScorecard} />
